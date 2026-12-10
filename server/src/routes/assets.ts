@@ -443,6 +443,32 @@ assetsRouter.post("/items", canWrite, async (req, res, next) => {
   }
 });
 
+/** Adds or updates many assets at once (matched by tag), e.g. pasted from the old asset register sheet. */
+assetsRouter.post("/items/import", canWrite, async (req, res, next) => {
+  try {
+    managerOnly(req);
+    const row = z.object(assetFields).pick({ tag: true, name: true, category: true, location: true, critical: true, status: true, make: true, model: true, serial: true }).partial().extend({ tag: assetFields.tag, name: assetFields.name });
+    const b = z.object({ propertyId: z.string().min(1), rows: z.array(row).min(1).max(5000) }).parse(req.body);
+    await checkProperty(req, b.propertyId);
+    const tags = b.rows.map((r) => r.tag.toUpperCase());
+    const dup = tags.find((t, i) => tags.indexOf(t) !== i);
+    if (dup) throw new HttpError(400, `Tag ${dup} appears twice in the import`);
+    let created = 0, updated = 0;
+    await prisma.$transaction(async (tx) => {
+      for (const r of b.rows) {
+        const have = await tx.asset.findFirst({ where: { tag: { equals: r.tag, mode: "insensitive" } } });
+        if (have && have.propertyId !== b.propertyId) throw new HttpError(409, `Tag ${r.tag} is already used by equipment in another building`);
+        if (have) { await tx.asset.update({ where: { id: have.id }, data: { ...r, tag: have.tag } }); updated++; }
+        else { await tx.asset.create({ data: { ...r, propertyId: b.propertyId } }); created++; }
+      }
+    }, { timeout: 60_000 });
+    await audit(req.user!, "asset.import", { propertyId: b.propertyId, created, updated });
+    res.json({ created, updated });
+  } catch (e) {
+    next(e);
+  }
+});
+
 assetsRouter.patch("/items/:id", canWrite, async (req, res, next) => {
   try {
     managerOnly(req);

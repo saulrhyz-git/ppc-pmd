@@ -51,7 +51,7 @@ export default function Breakdowns() {
                 </Table>
               )} />
             </Card>
-            <EditDataHint datasets={[["b", "Breakdown log"], ["m", "Work orders"], ["up", "Critical systems uptime"], ["ar", "Asset register"]]} />
+            <EditDataHint datasets={[["b", "Breakdown log"], ["m", "Work orders"], ["up", "Critical systems uptime"], ["equipment", "Equipment"]]} />
           </>
         );
       }}

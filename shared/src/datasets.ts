@@ -27,7 +27,7 @@ export const ACTIVITY_TYPES = ["Reactive", "Preventive", "Requests/Improvement"]
 export const WO_STATUS = ["Open", "Closed"] as const;
 export const PROJECT_STATUS = ["", "Completed", "On hold"] as const;
 
-export type DatasetKey = "cs" | "m" | "b" | "pm" | "pr" | "bg" | "pj" | "inc" | "up" | "ar" | "ct" | "cc" | "tr";
+export type DatasetKey = "cs" | "m" | "b" | "pm" | "pr" | "bg" | "pj" | "inc" | "up" | "ct" | "cc" | "tr";
 
 const t = (key: string, label: string, required = false): Column => ({ key, label, type: "text", required });
 const lt = (key: string, label: string): Column => ({ key, label, type: "longtext" });
@@ -41,6 +41,7 @@ const prop: Column = { key: "property", label: "Building", type: "text", require
 const reason = lt("reason", "Reason");
 const action = lt("action_taken", "Action taken");
 
+// The old "Asset register" (ar) is gone: equipment is kept once, in the Equipment catalog (table Asset).
 export const DATASETS: DatasetDef[] = [
   {
     key: "cs", label: "Concern slips",
@@ -86,11 +87,6 @@ export const DATASETS: DatasetDef[] = [
     key: "up", label: "Critical systems uptime",
     description: "Monthly planned hours and unplanned downtime for Power, Water, Elevator, FDAS and AFSS.",
     columns: [prop, en("system", "System", UPTIME_SYSTEMS, true), mo("month", "Month"), n("planned_hours", "Planned hours", true), n("downtime_hours", "Unplanned downtime (h)"), n("interruptions", "Interruptions"), reason, action],
-  },
-  {
-    key: "ar", label: "Asset register",
-    description: "Equipment per building.",
-    columns: [prop, t("asset_tag", "Asset tag"), t("asset", "Asset", true), t("category", "Category"), t("location", "Location"), yn("critical", "Critical"), t("status", "Status")],
   },
   {
     key: "ct", label: "Contract register",

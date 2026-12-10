@@ -26,7 +26,7 @@ export function sampleRows(asOf: string): Record<DatasetKey, Row[]> {
   const DT = (d: Date) => D(d) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
   const M = (back: number) => { const d = new Date(A.getFullYear(), A.getMonth() - back, 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
 
-  const out: Record<DatasetKey, Row[]> = { cs: [], m: [], b: [], pm: [], pr: [], bg: [], pj: [], inc: [], up: [], ar: [], ct: [], cc: [], tr: [] };
+  const out: Record<DatasetKey, Row[]> = { cs: [], m: [], b: [], pm: [], pr: [], bg: [], pj: [], inc: [], up: [], ct: [], cc: [], tr: [] };
   // "badness" per building: higher means more problems
   const bad: Record<string, number> = { "Tower A": 0.2, "Plaza B": 0.8, "Annex C": 0.6, "Court D": 0.1, "Hall E": 0.7 };
   const assets: Record<string, [string, string, string][]> = {
@@ -60,8 +60,6 @@ export function sampleRows(asOf: string): Record<DatasetKey, Row[]> {
     const b = bad[name];
     const as = assets[name];
     const tn = tenants[name];
-    // asset register
-    as.forEach(([a, c, loc], i) => out.ar.push({ property: name, asset_tag: name.replace(/\W/g, "").toUpperCase().slice(0, 3) + "-" + (100 + i), asset: a, category: c, location: loc, critical: i < 2 ? "Yes" : "No", status: "In service" }));
     // tenant register
     tn.forEach((t, i) => out.tr.push({ property: name, tenant_id: "T-" + name[0] + (i + 1), tenant: t, unit: (i + 2) + "F", contact_person: "Contact " + (i + 1), contact: "", portal_account: name === "Tower A" && t === "Acme Corp" ? "tenant@example.com" : "", status: "Active" }));
 

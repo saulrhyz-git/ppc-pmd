@@ -27,7 +27,7 @@ export default function Preventive() {
                 </Table>
               )} />
             </Card>
-            <EditDataHint datasets={[["pm", "PM sheet"], ["ar", "Asset register"]]} />
+            <EditDataHint datasets={[["pm", "PM sheet"], ["equipment", "Equipment"]]} />
           </>
         );
       }}

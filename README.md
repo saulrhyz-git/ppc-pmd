@@ -36,7 +36,9 @@ All filtering is enforced on the server. Only the Department Head can open Setti
 
 **Assets and meters.** Work orders link to a unit and a piece of equipment (the old free-text Asset column is
 kept for older work orders; the upgrade links them automatically where the text matches exactly one asset tag or
-name in the same building, and copies the old Asset register rows into equipment records). Meter checks follow the
+name in the same building, and copies the old Asset register rows into equipment records). Equipment is kept in one place only: the old
+Asset register is gone, and an upgrade folds any register rows into Equipment (matched by tag, then by name in the
+same building; matches only get blanks filled). Paste a whole sheet with Equipment > Add many. Meter checks follow the
 "Tenant Power Meter Monitoring" design: readings are never edited, only voided and re-entered; meter replacements and
 rollovers are logged as events so consumption stays right; a day is compared with the meter's median daily use over
 the last 30 days, or with the same weekday when the space has a weekly pattern (for example closed on Sundays).

@@ -43,7 +43,7 @@ function ToConfig() {
   if (loc.pathname.startsWith("/data")) {
     const ds = p.get("ds");
     p.delete("ds");
-    p.set("s", "reg-" + (ds || "cs"));
+    p.set("s", ds === "ar" ? "equipment" : "reg-" + (ds || "cs")); // the asset register is now Equipment
   }
   return <Navigate to={`/configuration?${p}`} replace />;
 }

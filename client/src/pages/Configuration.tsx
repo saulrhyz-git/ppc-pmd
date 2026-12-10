@@ -29,7 +29,7 @@ export default function Configuration() {
   const access = (k: "ast" | "mtr" | "data") => (user?.tabs[k] ?? 0) >= 1;
   const allowed = (s: Section) => (s.startsWith("reg-") ? access("data") : s === "meters" ? access("mtr") : access("ast"));
   const unitId = params.get("unit"), assetId = params.get("asset"), meterId = params.get("meter");
-  const asked = params.get("s");
+  const asked = params.get("s") === "reg-ar" ? "equipment" : params.get("s"); // old asset register link
   const fallback: Section = unitId ? "units" : assetId ? "equipment" : meterId ? "meters" : ((sessionStorage.getItem("pmd.config") as Section) || "buildings");
   let section: Section = isSection(asked) ? asked : isSection(fallback) ? fallback : "buildings";
   if (!allowed(section)) section = ([...CATALOGS.map(([k]) => k), ...DATASETS.map((d) => `reg-${d.key}` as Section)]).find(allowed) ?? "buildings";
