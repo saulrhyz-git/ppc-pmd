@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ASSET_LINKED, canEditData, DATASET_BY_KEY, toCsv, validateRow, type Column, type DatasetKey, type Row } from "@pmd/shared";
@@ -8,25 +8,24 @@ import { useMeta } from "../state";
 import { Card } from "../ui";
 import { useAssetLookup } from "./WorkOrders";
 
-/** The Asset column of the breakdown log and PM sheet is a link: pick a piece of equipment of the row's building. */
+/** The equipment column of the breakdown log and PM sheet: pick a piece of equipment of the row's building to link it,
+ *  or type what it was (e.g. "Sewer line, B1") when it is not on any equipment. */
 function AssetCell({ property, row, onPatch }: { property: string; row: Row; onPatch: (p: Row) => void }) {
+  const id = useId();
   const q = useAssetLookup(property);
   const list = q.data?.assets ?? [];
-  const id = row.asset_id || "";
-  const text = row.asset || "";
-  const value = id || (text ? "__text" : "");
+  const linked = !!row.asset_id;
   return (
-    <select style={{ minWidth: 180, maxWidth: 260 }} value={value} className={value === "__text" ? "unlinked" : ""} title={value === "__text" ? "Not linked to equipment yet: pick it from the list" : undefined}
-      onChange={(e) => {
-        const a = list.find((x) => x.id === e.target.value);
-        if (a) onPatch({ asset_id: a.id, asset: `${a.tag} · ${a.name}` });
-        else if (!e.target.value) onPatch({ asset_id: "", asset: "" });
-      }}>
-      <option value="">{q.isLoading ? "Loading…" : "– Pick equipment –"}</option>
-      {value === "__text" && <option value="__text">⚠ {text} (not linked)</option>}
-      {id && !list.some((x) => x.id === id) && <option value={id}>{text}</option>}
-      {list.map((a) => <option key={a.id} value={a.id}>{a.tag} · {a.name}</option>)}
-    </select>
+    <>
+      <input list={id} value={row.asset || ""} className={linked ? "linked" : ""} style={{ minWidth: 200 }}
+        placeholder="Pick equipment or type" title={linked ? "Linked to the equipment record" : "Not linked to equipment"}
+        onChange={(e) => {
+          const v = e.target.value;
+          const a = list.find((x) => `${x.tag} · ${x.name}` === v);
+          onPatch(a ? { asset_id: a.id, asset: v } : { asset_id: "", asset: v });
+        }} />
+      <datalist id={id}>{list.map((a) => <option key={a.id} value={`${a.tag} · ${a.name}`} />)}</datalist>
+    </>
   );
 }
 
@@ -95,7 +94,7 @@ export default function DataEntry({ dsKey: key }: { dsKey: DatasetKey }) {
           <button className="lnk" onClick={template}>Blank template</button>
         </div>
         <p className="mu">{def.description}</p>
-        {linked && <p className="mu">The Asset column links to a record in <Link to="/configuration?s=equipment">Equipment</Link>: pick it from the list, and it shows up in that equipment's history. In a CSV, write the tag (or "TAG · Name").</p>}
+        {linked && <p className="mu">Pick the equipment from the list to link the row to its record in <Link to="/configuration?s=equipment">Equipment</Link> (it then shows in that equipment's history), or type what it was when no equipment is involved, e.g. "Sewer line, B1". In a CSV, a tag or "TAG · Name" links the row; other text is kept as written.</p>}
         {isWo && <p><b>Work orders now have their own screen.</b> <Link to="/work-orders">Open Work Orders →</Link> <span className="mu">This list is read-only. Importing a CSV adds new work orders; rows whose ticket already exists are skipped.</span></p>}
         {canImport && (
           <div className="row" style={{ margin: "6px 0" }}>
