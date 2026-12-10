@@ -14,15 +14,38 @@ type Sub = (typeof SUBS)[number][0];
 
 function HistoryCharts({ props }: { props: PropertyResult[] }) {
   const d = useDashboard().data!;
+  const [sec, setSec] = useState("All");
   const [b, setB] = useState("All");
   const months = d.history.months;
-  const byB = months.map((m, i) => ({ m, ...Object.fromEntries(props.map((p) => [p.name, d.history.byProperty[p.name]?.[i] ?? 0])) }));
-  const src = b === "All" ? props.map((p) => p.name) : [b];
+  const sections = [...new Set(props.map((p) => p.section))];
+  const inSec = sec === "All" ? props : props.filter((p) => p.section === sec);
+  const src = b !== "All" && inSec.some((p) => p.name === b) ? [b] : inSec.map((p) => p.name);
+  const count = (names: string[], i: number) => names.reduce((s, n) => s + (d.history.byProperty[n]?.[i] ?? 0), 0);
+  // With every section and building selected there is one bar per section (totals), so the chart stays readable;
+  // pick a section to split it per building, or a building to see it alone. Colours stay fixed per building/section.
+  const perSection = sec === "All" && b === "All" && sections.length > 1;
+  const series = perSection
+    ? sections.map((s, i) => ({ key: s, names: props.filter((p) => p.section === s).map((p) => p.name), fill: HC[i % HC.length] }))
+    : src.map((n) => ({ key: n, names: [n], fill: HC[props.findIndex((p) => p.name === n) % HC.length] }));
+  const byB = months.map((m, i) => ({ m, ...Object.fromEntries(series.map((x) => [x.key, count(x.names, i)])) }));
   const byT = months.map((m, i) => ({ m, ...Object.fromEntries(TRADES.map((t) => [t, src.reduce((s, n) => s + (d.history.byTrade[n]?.[t]?.[i] ?? 0), 0)])) }));
   const trades = TRADES.filter((t) => byT.some((r) => (r as unknown as Record<string, number>)[t] > 0));
+  const scope = b !== "All" && src.length === 1 ? b : sec !== "All" ? `${sec} section` : "All buildings";
+  const filters = props.length > 1 && (
+    <div className="row" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      {sections.length > 1 && (
+        <select className="in" aria-label="Section" value={sec} onChange={(e) => { setSec(e.target.value); setB("All"); }}>
+          <option value="All">All sections</option>{sections.map((s) => <option key={s}>{s}</option>)}
+        </select>
+      )}
+      <select className="in" aria-label="Building" value={b} onChange={(e) => setB(e.target.value)}>
+        <option value="All">All buildings</option>{inSec.map((p) => <option key={p.name}>{p.name}</option>)}
+      </select>
+    </div>
+  );
   return (
     <div className="secrow" style={{ ["--n" as string]: 2 }}>
-      <Card title="Monthly concerns history" sub="Last 6 months · bar per building">
+      <Card title="Monthly concerns history" sub={`Last 6 months · ${perSection ? "bar per section" : src.length > 1 ? `bar per building · ${scope}` : scope}`} right={filters}>
         <div className="chart">
           <ResponsiveContainer>
             <BarChart data={byB}>
@@ -31,14 +54,12 @@ function HistoryCharts({ props }: { props: PropertyResult[] }) {
               <YAxis allowDecimals={false} tick={{ fill: "var(--mu)", fontSize: 11 }} />
               <Tooltip contentStyle={{ background: "var(--card)", border: "1px solid var(--ln)" }} />
               <Legend wrapperStyle={{ fontSize: 12 }} />
-              {props.map((p, i) => <Bar key={p.name} dataKey={p.name} fill={HC[i % HC.length]} />)}
+              {series.map((x) => <Bar key={x.key} dataKey={x.key} fill={x.fill} />)}
             </BarChart>
           </ResponsiveContainer>
         </div>
       </Card>
-      <Card title="Concerns by trade" sub="Last 6 months · stacked by trade" right={props.length > 1 && (
-        <select className="in" value={b} onChange={(e) => setB(e.target.value)}><option value="All">All buildings</option>{props.map((p) => <option key={p.name}>{p.name}</option>)}</select>
-      )}>
+      <Card title="Concerns by trade" sub={`Last 6 months · stacked by trade · ${scope}`}>
         <div className="chart">
           <ResponsiveContainer>
             <BarChart data={byT}>
