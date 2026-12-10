@@ -55,13 +55,13 @@ export const DATASETS: DatasetDef[] = [
   },
   {
     key: "b", label: "Breakdown log",
-    description: "Breakdowns of equipment. Leave Restored blank while the asset is still down.",
-    columns: [prop, t("asset", "Asset", true), dt("start", "Start", true), dt("restored", "Restored"), t("cause", "Cause"), t("ticket", "Ticket"), action, lt("delay_reason", "Reason for delay")],
+    description: "Breakdowns of equipment or building services (e.g. a clogged drain line). Leave Restored blank while it is still down.",
+    columns: [prop, t("asset", "Equipment / item", true), dt("start", "Start", true), dt("restored", "Restored"), t("cause", "Cause"), t("ticket", "Ticket"), action, lt("delay_reason", "Reason for delay")],
   },
   {
     key: "pm", label: "PM sheet",
     description: "Preventive maintenance tasks with due and done dates.",
-    columns: [prop, t("task", "Task", true), t("asset", "Asset"), d("due_date", "Due date", true), d("done_date", "Done date"), yn("critical", "Critical asset"), t("owner", "Owner"), reason, action, n("cost", "Cost")],
+    columns: [prop, t("task", "Task", true), t("asset", "Equipment / item"), d("due_date", "Due date", true), d("done_date", "Done date"), yn("critical", "Critical asset"), t("owner", "Owner"), reason, action, n("cost", "Cost")],
   },
   {
     key: "pr", label: "Permit register",
@@ -105,7 +105,8 @@ export const DATASETS: DatasetDef[] = [
   },
 ];
 
-/** Logs whose Asset column is a link to an Equipment record: the row keeps `asset_id`, and `asset` holds its label. */
+/** Logs whose asset column may link to an Equipment record: the row then keeps `asset_id`, and `asset` holds its label.
+ *  Without a link, `asset` is free text (a drain line, a roof gutter...). */
 export const ASSET_LINKED: readonly DatasetKey[] = ["b", "pm"];
 /** How a linked asset reads in a log, a CSV and the dashboards. Importing this text links the row again. */
 export const assetLabel = (a: { tag: string; name: string }) => `${a.tag} · ${a.name}`;

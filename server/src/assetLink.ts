@@ -7,7 +7,8 @@ type Lite = { id: string; tag: string; name: string; property: string };
 
 /**
  * Sets asset_id and the asset label on each row, in place. Returns one error (or null) per row.
- * A row may give asset_id (picked from the list) or only text: an exact tag, name or "TAG · Name" in the same building.
+ * A row may give asset_id (picked from the list) or only text: an exact tag, name or "TAG · Name" in the same building
+ * links it. Other text is kept as is: not every breakdown or PM task is on a piece of equipment (e.g. a clogged drain line).
  */
 export async function linkAssets(key: DatasetKey, rows: Row[]): Promise<(string | null)[]> {
   if (!ASSET_LINKED.includes(key)) return rows.map(() => null);
@@ -28,8 +29,7 @@ export async function linkAssets(key: DatasetKey, rows: Row[]): Promise<(string 
     const mine = list.filter((x) => x.property === r.property);
     let hits = mine.filter((x) => x.tag.toLowerCase() === tagPart || assetLabel(x).toLowerCase() === t);
     if (!hits.length) hits = mine.filter((x) => x.name.toLowerCase() === t);
-    if (hits.length > 1) return `"${text}" matches ${hits.length} pieces of equipment in ${r.property}; use the tag`;
-    if (!hits.length) return `"${text}" is not in the Equipment list for ${r.property}. Add it under Configuration > Equipment, or use its tag`;
+    if (hits.length !== 1) return null; // free text, or a name shared by several items: left unlinked
     r.asset_id = hits[0].id;
     r.asset = assetLabel(hits[0]);
     return null;

@@ -153,4 +153,4 @@ html:not(.phone) .pwa-update{bottom:20px}
 .ph-tabs a,.ph-tabs button{font-family:inherit;line-height:1.2}.ph-tabs a span,.ph-tabs button span{display:block}
 .ph nav.ph-tabs button{gap:3px;border-left:0;padding:4px 0;flex-direction:column;justify-content:center;text-align:center;width:auto}
 
-select.unlinked { color: #b45309; }
+input.linked { font-weight: 600; }
