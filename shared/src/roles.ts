@@ -15,20 +15,29 @@ export const TABS = [
   ["ov", "Section Overview"],
   ["wos", "Work Orders"],
   ["wo", "Concerns & Work Orders"],
-  ["as", "Breakdowns & Assets"],
   ["mtr", "Meter Readings"],
-  ["prt", "Portal Access"],
+  ["data", "Registers & logs"],
+  ["as", "Breakdowns & Assets"],
+  ["pm", "Preventive Maintenance"],
   ["bud", "Financial Performance"],
   ["pjm", "Project Monitoring"],
-  ["pm", "Preventive Maintenance"],
   ["per", "Permits Compliance"],
   ["ct", "Contract Management"],
   ["sf", "Safety & Security"],
-  ["data", "Registers & logs"],
   ["ast", "Configuration"],
+  ["prt", "Portal Access"],
   ["set", "Settings"],
 ] as const;
 export type TabKey = (typeof TABS)[number][0];
+
+/** Sidebar sections, in menu order. Every tab sits in exactly one group, and TABS follows the same order. */
+export const NAV_GROUPS: readonly { label: string; tabs: readonly TabKey[] }[] = [
+  { label: "Overview", tabs: ["brief", "ov"] },
+  { label: "Daily work", tabs: ["wos", "wo", "mtr", "data"] },
+  { label: "Performance", tabs: ["as", "pm", "bud", "pjm"] },
+  { label: "Compliance", tabs: ["per", "ct", "sf"] },
+  { label: "Admin", tabs: ["ast", "prt", "set"] },
+];
 
 /** 0 = hidden, 1 = view, 2 = view and edit. */
 export type TabAccess = Partial<Record<TabKey, 0 | 1 | 2>>;

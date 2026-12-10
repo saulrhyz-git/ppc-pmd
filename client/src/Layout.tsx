@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { TABS, type TabKey } from "@pmd/shared";
+import { NAV_GROUPS, TABS, type TabKey } from "@pmd/shared";
 import { useAuth } from "./auth";
 import { useDashboard, useFilter } from "./state";
 import { InstallBanner, InstallButton, usePhone } from "./pwa";
@@ -106,6 +106,13 @@ function useScreens() {
   return TABS.filter(([k]) => has(k));
 }
 
+type Screen = ReturnType<typeof useScreens>[number];
+
+/** The user's screens split into the labelled menu groups; empty groups are dropped. */
+function groupScreens(screens: Screen[]) {
+  return NAV_GROUPS.map((g) => ({ label: g.label, items: screens.filter(([k]) => g.tabs.includes(k)) })).filter((g) => g.items.length > 0);
+}
+
 const screenLabel = (k: TabKey, label: string, role: string) =>
   k === "ov" && (role === "General Manager" || role === "Department Head") ? "Overall Performance" : label;
 
@@ -123,16 +130,20 @@ function DesktopLayout() {
       <Header showFilter />
       <div className="layout">
         <nav id="nav">
-          <div className="nl">Screens</div>
-          {tabs.map(([k, label]) => (
-            <NavLink key={k} to={TAB_PATH[k]} end={k === "brief"} className={({ isActive }) => (isActive ? "on" : "")} style={{ textDecoration: "none" }}>
-              {({ isActive }) => (
-                <button className={isActive ? "on" : ""} tabIndex={-1}>
-                  <svg className="ni" viewBox="0 0 24 24" dangerouslySetInnerHTML={{ __html: ICON[k] || "" }} />
-                  {screenLabel(k, label, user.role)}
-                </button>
-              )}
-            </NavLink>
+          {groupScreens(tabs).map((g) => (
+            <div className="ng" key={g.label} role="group" aria-label={g.label}>
+              <div className="nl">{g.label}</div>
+              {g.items.map(([k, label]) => (
+                <NavLink key={k} to={TAB_PATH[k]} end={k === "brief"} className={({ isActive }) => (isActive ? "on" : "")} style={{ textDecoration: "none" }}>
+                  {({ isActive }) => (
+                    <button className={isActive ? "on" : ""} tabIndex={-1}>
+                      <svg className="ni" viewBox="0 0 24 24" dangerouslySetInnerHTML={{ __html: ICON[k] || "" }} />
+                      {screenLabel(k, label, user.role)}
+                    </button>
+                  )}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <main>
@@ -223,13 +234,18 @@ function PhoneLayout() {
                 </select>
               </label>
             )}
-            <div className="ph-grid">
-              {screens.map(([k, label]) => (
-                <button key={k} className={current?.[0] === k ? "on" : ""} onClick={() => { setMore(false); nav(TAB_PATH[k]); }}>
-                  <NavIcon k={k} /><span>{k === "ast" && techOnlyAssets ? "Buildings & equipment" : screenLabel(k, label, user.role)}</span>
-                </button>
-              ))}
-            </div>
+            {groupScreens(screens).map((g) => (
+              <section className="ph-grp" key={g.label} aria-label={g.label}>
+                <div className="ph-gl">{g.label}</div>
+                <div className="ph-grid">
+                  {g.items.map(([k, label]) => (
+                    <button key={k} className={current?.[0] === k ? "on" : ""} onClick={() => { setMore(false); nav(TAB_PATH[k]); }}>
+                      <NavIcon k={k} /><span>{k === "ast" && techOnlyAssets ? "Buildings & equipment" : screenLabel(k, label, user.role)}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ))}
             <div className="ph-row"><span>Theme</span><ThemeButton /></div>
             <div className="ph-row ph-install"><InstallButton className="cta sec" /></div>
             <button className="ph-out" onClick={logout}>Sign out</button>
