@@ -38,7 +38,7 @@ function Cell({ c, value, onChange, buildings }: { c: Column; value: string; onC
   return <input type={type} value={value} placeholder={c.type === "datetime" ? "YYYY-MM-DD HH:MM" : ""} onChange={(e) => onChange(e.target.value)} style={{ minWidth: c.type === "longtext" ? 220 : c.type === "number" ? 90 : 120 }} />;
 }
 
-/** One register or log (Configuration screen): grid editing, CSV import and export. */
+/** One register or log (Registers & logs screen): grid editing, CSV import and export. */
 export default function DataEntry({ dsKey: key }: { dsKey: DatasetKey }) {
   const { user } = useAuth();
   const meta = useMeta();

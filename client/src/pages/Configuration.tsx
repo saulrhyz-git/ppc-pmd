@@ -1,9 +1,9 @@
 // Configuration: every master data catalog in one place. Buildings, units and spaces, equipment and
-// meters are linked records; the registers and logs behind the dashboards follow, with CSV import.
+// meters are linked records. The registers and logs behind the dashboards are on their own screen (Registers.tsx).
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { DATASETS, DATASET_BY_KEY, type DatasetKey, type MeterDTO } from "@pmd/shared";
+import type { MeterDTO } from "@pmd/shared";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { useFilter } from "../state";
@@ -11,9 +11,8 @@ import { ErrorBox, Table } from "../ui";
 import { fmtDate } from "./common";
 import { AssetSheet, Buildings, Equipment, UnitSheet, Units, useBuildings } from "./Assets";
 import { MeterEditor, MeterSheet, useCanManage } from "./Meters";
-import DataEntry from "./DataEntry";
 
-type Section = "buildings" | "units" | "equipment" | "meters" | `reg-${DatasetKey}`;
+type Section = "buildings" | "units" | "equipment" | "meters";
 const CATALOGS: [Section, string, string][] = [
   ["buildings", "Buildings", "Name, kind, section, address"],
   ["units", "Units & spaces", "Condo units, leased spaces, common areas"],
@@ -21,18 +20,21 @@ const CATALOGS: [Section, string, string][] = [
   ["meters", "Meters", "Power and water meters read daily"],
 ];
 const isSection = (s: string | null): s is Section =>
-  !!s && (CATALOGS.some(([k]) => k === s) || (s.startsWith("reg-") && s.slice(4) in DATASET_BY_KEY));
+  !!s && CATALOGS.some(([k]) => k === s);
 
 export default function Configuration() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const access = (k: "ast" | "mtr" | "data") => (user?.tabs[k] ?? 0) >= 1;
-  const allowed = (s: Section) => (s.startsWith("reg-") ? access("data") : s === "meters" ? access("mtr") : access("ast"));
+  const access = (k: "ast" | "mtr") => (user?.tabs[k] ?? 0) >= 1;
+  const allowed = (s: Section) => (s === "meters" ? access("mtr") : access("ast"));
   const unitId = params.get("unit"), assetId = params.get("asset"), meterId = params.get("meter");
-  const asked = params.get("s") === "reg-ar" ? "equipment" : params.get("s"); // old asset register link
+  const s = params.get("s");
+  // Old links to a register (?s=reg-b) now open the Registers & logs screen.
+  if (s?.startsWith("reg-") && s !== "reg-ar") return <Navigate to={`/registers?ds=${encodeURIComponent(s.slice(4))}`} replace />;
+  const asked = s === "reg-ar" ? "equipment" : s; // old asset register link
   const fallback: Section = unitId ? "units" : assetId ? "equipment" : meterId ? "meters" : ((sessionStorage.getItem("pmd.config") as Section) || "buildings");
   let section: Section = isSection(asked) ? asked : isSection(fallback) ? fallback : "buildings";
-  if (!allowed(section)) section = ([...CATALOGS.map(([k]) => k), ...DATASETS.map((d) => `reg-${d.key}` as Section)]).find(allowed) ?? "buildings";
+  if (!allowed(section)) section = CATALOGS.map(([k]) => k).find(allowed) ?? "buildings";
   const go = (s: Section) => { sessionStorage.setItem("pmd.config", s); setParams({ s }); };
   const keep = (extra: Record<string, string>) => setParams({ s: section, ...extra });
   const close = () => setParams({ s: section }, { replace: true });
@@ -45,17 +47,12 @@ export default function Configuration() {
         {CATALOGS.filter(([k]) => allowed(k)).map(([k, label, hint]) => (
           <button key={k} className={section === k ? "on" : ""} onClick={() => go(k)}><b>{label}</b><small>{hint}</small></button>
         ))}
-        {access("data") && <div className="nl">Registers &amp; logs</div>}
-        {access("data") && DATASETS.map((d) => (
-          <button key={d.key} className={"reg" + (section === `reg-${d.key}` ? " on" : "")} onClick={() => go(`reg-${d.key}`)}>{d.label}</button>
-        ))}
       </aside>
       <section className="cfgbody">
         {section === "buildings" && <Buildings />}
         {section === "units" && <Units onOpen={(id) => keep({ unit: id })} />}
         {section === "equipment" && <Equipment onOpen={(id) => keep({ asset: id })} />}
         {section === "meters" && <MeterCatalog onOpen={(id) => keep({ meter: id })} />}
-        {section.startsWith("reg-") && <DataEntry key={section} dsKey={section.slice(4) as DatasetKey} />}
       </section>
       {unitId && <UnitSheet id={unitId} onClose={close} onOpenAsset={(id) => keep({ asset: id })} />}
       {assetId && <AssetSheet id={assetId} onClose={close} onOpenAsset={(id) => keep({ asset: id })} />}

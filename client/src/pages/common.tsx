@@ -51,7 +51,7 @@ export function EditDataHint({ datasets }: { datasets: [string, string][] }) {
     <div className="card">
       <b>✎ Update data</b> <span className="mu">Edit the logs behind this screen. Saved changes update every dashboard automatically.</span>
       <div className="row" style={{ marginTop: 8 }}>
-        {datasets.map(([k, l]) => <Link key={k} to={k === "equipment" ? "/configuration?s=equipment" : `/data?ds=${k}`} className="pill" style={{ background: "var(--navy)", textDecoration: "none" }}>{l}</Link>)}
+        {datasets.map(([k, l]) => <Link key={k} to={k === "equipment" ? "/configuration?s=equipment" : `/registers?ds=${k}`} className="pill" style={{ background: "var(--navy)", textDecoration: "none" }}>{l}</Link>)}
       </div>
     </div>
   );

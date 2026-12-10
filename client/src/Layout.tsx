@@ -7,7 +7,7 @@ import { InstallBanner, InstallButton, usePhone } from "./pwa";
 
 export const TAB_PATH: Record<TabKey, string> = {
   brief: "/", ov: "/overview", wos: "/work-orders", wo: "/concerns", as: "/breakdowns", bud: "/financial", pjm: "/projects",
-  pm: "/preventive", per: "/permits", ct: "/contracts", sf: "/safety", data: "/configuration", set: "/settings",
+  pm: "/preventive", per: "/permits", ct: "/contracts", sf: "/safety", data: "/registers", set: "/settings",
   prt: "/portal-access",
   ast: "/configuration", mtr: "/meters",
 };
@@ -25,10 +25,10 @@ const ICON: Partial<Record<TabKey, string>> = {
   ct: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
   sf: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   set: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
-  ast: '<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 10h2M13 10h2M9 14h2M13 14h2M10 21v-3h4v3"/>',
   mtr: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M8 5.5 7 4M16 5.5 17 4"/>',
+  data: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
   prt: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/>',
-  data: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  ast: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
 };
 
 export function useTheme() {
@@ -102,8 +102,8 @@ function useScreens() {
   const { user } = useAuth();
   if (!user) return [];
   const has = (k: TabKey) => (user.tabs[k] ?? 0) >= 1;
-  // Buildings, units, equipment and the meter list live on Configuration, so "ast" has no menu entry of its own.
-  return TABS.filter(([k]) => k !== "ast" && (k === "data" ? has("data") || has("ast") : has(k)));
+  // Configuration ("ast") holds the catalogs; registers and logs ("data") have their own screen.
+  return TABS.filter(([k]) => has(k));
 }
 
 const screenLabel = (k: TabKey, label: string, role: string) =>
@@ -146,9 +146,9 @@ function DesktopLayout() {
 // ---------------- phone layout: app bar, bottom tab bar and a "More" sheet ----------------
 
 /** Which screens get a place on the bottom tab bar, most useful first. The rest are under "More". */
-const TAB_BAR_ORDER: TabKey[] = ["wos", "brief", "wo", "mtr", "ov", "data", "as", "pm"];
+const TAB_BAR_ORDER: TabKey[] = ["wos", "brief", "wo", "mtr", "ov", "ast", "data", "as", "pm"];
 const SHORT: Partial<Record<TabKey, string>> = {
-  brief: "Focus", ov: "Overview", wos: "Work", wo: "Concerns", as: "Breakdowns", mtr: "Meters", data: "Setup",
+  brief: "Focus", ov: "Overview", wos: "Work", wo: "Concerns", as: "Breakdowns", mtr: "Meters", ast: "Setup", data: "Registers",
   bud: "Financial", pjm: "Projects", pm: "PM", per: "Permits", ct: "Contracts", sf: "Safety", set: "Settings", prt: "Portal",
 };
 
@@ -174,8 +174,8 @@ function PhoneLayout() {
   }, [more]);
   if (!user) return null;
   const keys = screens.map(([k]) => k);
-  const techOnlyAssets = user.role === "Technician" && (user.tabs.data ?? 0) < 1;
-  const short = (k: TabKey) => (k === "data" && techOnlyAssets ? "Assets" : SHORT[k] ?? k);
+  const techOnlyAssets = user.role === "Technician";
+  const short = (k: TabKey) => (k === "ast" && techOnlyAssets ? "Assets" : SHORT[k] ?? k);
   // Four screens on the bar, plus "More" (which also holds the account, theme and install options).
   const bar = TAB_BAR_ORDER.filter((k) => keys.includes(k)).slice(0, 4);
   const current = screens.find(([k]) => (k === "brief" ? loc.pathname === "/" : loc.pathname.startsWith(TAB_PATH[k])));
@@ -226,7 +226,7 @@ function PhoneLayout() {
             <div className="ph-grid">
               {screens.map(([k, label]) => (
                 <button key={k} className={current?.[0] === k ? "on" : ""} onClick={() => { setMore(false); nav(TAB_PATH[k]); }}>
-                  <NavIcon k={k} /><span>{k === "data" && techOnlyAssets ? "Buildings & equipment" : screenLabel(k, label, user.role)}</span>
+                  <NavIcon k={k} /><span>{k === "ast" && techOnlyAssets ? "Buildings & equipment" : screenLabel(k, label, user.role)}</span>
                 </button>
               ))}
             </div>

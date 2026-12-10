@@ -595,7 +595,7 @@ export function AssetSheet({ id, onClose, onOpenAsset }: { id: string; onClose: 
               </div>
             );
           })}
-          {canEdit && <p className="mu" style={{ marginTop: 4 }}>Log these in <Link to="/configuration?s=reg-b">Breakdown log</Link> or <Link to="/configuration?s=reg-pm">PM sheet</Link>, picking this equipment.</p>}
+          {canEdit && <p className="mu" style={{ marginTop: 4 }}>Log these in <Link to="/registers?ds=b">Breakdown log</Link> or <Link to="/registers?ds=pm">PM sheet</Link>, picking this equipment.</p>}
           {!!a.children.length && <><h3>Parts / sub-assets</h3>{a.children.map((c) => <div key={c.id}><button className="lnk" onClick={() => onOpenAsset(c.id)}>{c.tag} · {c.name}</button> <span className="mu">{c.status}</span></div>)}</>}
           {!!a.meters.length && <><h3>Meters</h3>{a.meters.map((m) => <div key={m.id}><Link to={`/meters?meter=${m.id}`}>{m.code}</Link> <span className="mu">{m.meterClass}</span></div>)}</>}
         </>
