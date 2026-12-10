@@ -1,27 +1,36 @@
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { canEditData, DATASET_BY_KEY, toCsv, validateRow, type Column, type DatasetKey, type Row } from "@pmd/shared";
+import { ASSET_LINKED, canEditData, DATASET_BY_KEY, toCsv, validateRow, type Column, type DatasetKey, type Row } from "@pmd/shared";
 import { api, type DataRow } from "../api";
 import { useAuth } from "../auth";
 import { useMeta } from "../state";
 import { Card } from "../ui";
 import { useAssetLookup } from "./WorkOrders";
 
-/** Asset columns (breakdown log, PM sheet) suggest the building's equipment, so names match the Equipment list. */
-function AssetCell({ property, value, onChange }: { property: string; value: string; onChange: (v: string) => void }) {
-  const id = useId();
+/** The Asset column of the breakdown log and PM sheet is a link: pick a piece of equipment of the row's building. */
+function AssetCell({ property, row, onPatch }: { property: string; row: Row; onPatch: (p: Row) => void }) {
   const q = useAssetLookup(property);
+  const list = q.data?.assets ?? [];
+  const id = row.asset_id || "";
+  const text = row.asset || "";
+  const value = id || (text ? "__text" : "");
   return (
-    <>
-      <input list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Pick equipment" style={{ minWidth: 160 }} />
-      <datalist id={id}>{(q.data?.assets ?? []).map((a) => <option key={a.id} value={`${a.tag} · ${a.name}`} />)}</datalist>
-    </>
+    <select style={{ minWidth: 180, maxWidth: 260 }} value={value} className={value === "__text" ? "unlinked" : ""} title={value === "__text" ? "Not linked to equipment yet: pick it from the list" : undefined}
+      onChange={(e) => {
+        const a = list.find((x) => x.id === e.target.value);
+        if (a) onPatch({ asset_id: a.id, asset: `${a.tag} · ${a.name}` });
+        else if (!e.target.value) onPatch({ asset_id: "", asset: "" });
+      }}>
+      <option value="">{q.isLoading ? "Loading…" : "– Pick equipment –"}</option>
+      {value === "__text" && <option value="__text">⚠ {text} (not linked)</option>}
+      {id && !list.some((x) => x.id === id) && <option value={id}>{text}</option>}
+      {list.map((a) => <option key={a.id} value={a.id}>{a.tag} · {a.name}</option>)}
+    </select>
   );
 }
 
-function Cell({ c, value, onChange, buildings, property = "" }: { c: Column; value: string; onChange: (v: string) => void; buildings: string[]; property?: string }) {
-  if (c.key === "asset" && property) return <AssetCell property={property} value={value} onChange={onChange} />;
+function Cell({ c, value, onChange, buildings }: { c: Column; value: string; onChange: (v: string) => void; buildings: string[] }) {
   const sel = { minWidth: c.key === "property" ? 120 : 110 };
   if (c.key === "property") return <select style={sel} value={value} onChange={(e) => onChange(e.target.value)}><option value="">–</option>{buildings.map((b) => <option key={b}>{b}</option>)}</select>;
   if (c.type === "enum") return <select style={sel} value={value} onChange={(e) => onChange(e.target.value)}><option value="">–</option>{c.options!.filter(Boolean).map((o) => <option key={o}>{o}</option>)}</select>;
@@ -44,6 +53,7 @@ export default function DataEntry({ dsKey: key }: { dsKey: DatasetKey }) {
   const canImport = !!user && canEditData(user);
   const isWo = key === "m"; // work orders have their own screen; this register is a read-only view of them
   const editable = canImport && !isWo;
+  const linked = ASSET_LINKED.includes(key); // Asset column links to Equipment
 
   const rowsQ = useQuery({ queryKey: ["rows", key], queryFn: () => api.get<DataRow[]>(`/datasets/${key}/rows`) });
   const scope = useQuery({ queryKey: ["concern-buildings"], queryFn: () => api.get<string[]>("/concerns/buildings") });
@@ -85,6 +95,7 @@ export default function DataEntry({ dsKey: key }: { dsKey: DatasetKey }) {
           <button className="lnk" onClick={template}>Blank template</button>
         </div>
         <p className="mu">{def.description}</p>
+        {linked && <p className="mu">The Asset column links to a record in <Link to="/configuration?s=equipment">Equipment</Link>: pick it from the list, and it shows up in that equipment's history. In a CSV, write the tag (or "TAG · Name").</p>}
         {isWo && <p><b>Work orders now have their own screen.</b> <Link to="/work-orders">Open Work Orders →</Link> <span className="mu">This list is read-only. Importing a CSV adds new work orders; rows whose ticket already exists are skipped.</span></p>}
         {canImport && (
           <div className="row" style={{ margin: "6px 0" }}>
@@ -118,7 +129,9 @@ export default function DataEntry({ dsKey: key }: { dsKey: DatasetKey }) {
                     <td className="gnum">{i + 1}</td>
                     {def.columns.map((c) => (
                       <td key={c.key} className={e && e[c.key] !== r.data[c.key] ? "ch" : ""}>
-                        {editable ? <Cell c={c} value={cur[c.key] ?? ""} buildings={buildings} property={cur.property || r.property} onChange={(v) => setEdits((x) => ({ ...x, [r.id]: { ...cur, [c.key]: v } }))} /> : <span style={{ padding: 8, display: "block" }}>{cur[c.key] || ""}</span>}
+                        {editable ? (linked && c.key === "asset"
+                          ? <AssetCell property={cur.property || r.property} row={cur} onPatch={(p) => setEdits((x) => ({ ...x, [r.id]: { ...cur, ...p } }))} />
+                          : <Cell c={c} value={cur[c.key] ?? ""} buildings={buildings} onChange={(v) => setEdits((x) => ({ ...x, [r.id]: { ...cur, [c.key]: v, ...(linked && c.key === "property" ? { asset_id: "", asset: "" } : {}) } }))} />) : <span style={{ padding: 8, display: "block" }}>{cur[c.key] || ""}</span>}
                       </td>
                     ))}
                     {editable && (
@@ -134,7 +147,9 @@ export default function DataEntry({ dsKey: key }: { dsKey: DatasetKey }) {
               {editable && (
                 <tr className="gnew">
                   <td className="gnum">+</td>
-                  {def.columns.map((c) => <td key={c.key}><Cell c={c} buildings={buildings} property={draftProp} value={c.key === "property" ? draftProp : draft[c.key] ?? ""} onChange={(v) => setDraft((x) => ({ ...x, [c.key]: v }))} /></td>)}
+                  {def.columns.map((c) => <td key={c.key}>{linked && c.key === "asset"
+                    ? <AssetCell property={draftProp} row={draft} onPatch={(p) => setDraft((x) => ({ ...x, ...p }))} />
+                    : <Cell c={c} buildings={buildings} value={c.key === "property" ? draftProp : draft[c.key] ?? ""} onChange={(v) => setDraft((x) => ({ ...x, [c.key]: v, ...(linked && c.key === "property" ? { asset_id: "", asset: "" } : {}) }))} />}</td>)}
                   <td className="gxc"><button className="cta sm" disabled={!!draftErr || !Object.values(draft).some(Boolean) || add.isPending} onClick={() => add.mutate()}>Add</button></td>
                 </tr>
               )}

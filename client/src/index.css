@@ -152,3 +152,5 @@ html:not(.phone) .pwa-update{bottom:20px}
 .offline img{width:72px;height:72px;border-radius:18px}.offline h1{font-size:20px;margin:16px 0 6px}.offline p{color:#b9c3dc;margin:0 0 20px;max-width:340px}
 .ph-tabs a,.ph-tabs button{font-family:inherit;line-height:1.2}.ph-tabs a span,.ph-tabs button span{display:block}
 .ph nav.ph-tabs button{gap:3px;border-left:0;padding:4px 0;flex-direction:column;justify-content:center;text-align:center;width:auto}
+
+select.unlinked { color: #b45309; }

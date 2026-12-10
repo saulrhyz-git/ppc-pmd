@@ -16,7 +16,11 @@ import { NewWorkOrderSheet, StatusPill, useAssetLookup, WorkOrderSheet, type WoP
 
 type WoLite = { id: string; ticket: string; title: string; status: string; dateOpened: string | null; priority: string };
 type UnitDetail = UnitDTO & { assets: { id: string; tag: string; name: string; category: string; status: string }[]; meters: { id: string; code: string; meterClass: string; utility: string; unitOfMeasure: string }[]; workOrders: WoLite[] };
-type AssetDetail = AssetDTO & { children: { id: string; tag: string; name: string; status: string }[]; meters: { id: string; code: string; meterClass: string }[]; workOrders: (WoLite & { completedAt: string | null })[] };
+type AssetDetail = AssetDTO & {
+  children: { id: string; tag: string; name: string; status: string }[]; meters: { id: string; code: string; meterClass: string }[]; workOrders: (WoLite & { completedAt: string | null })[];
+  breakdowns: { id: string; start: string; restored: string; cause: string; ticket: string }[];
+  pmTasks: { id: string; task: string; due: string; done: string; owner: string }[];
+};
 
 export function useCanEdit() {
   const { user } = useAuth();
@@ -564,7 +568,7 @@ export function AssetSheet({ id, onClose, onOpenAsset }: { id: string; onClose: 
             {(user?.tabs.wos ?? 0) >= 2 && a.status !== "Retired" && <button className="cta sm" onClick={() => setWo({ property: a.property, unitId: a.unitId ?? undefined, assetId: a.id, location: a.location, trade: a.trade, priority: a.critical ? "High" : undefined, title: `${a.name}: ` })}>+ Work order</button>}
             {canEdit && <button className="lnk" onClick={() => setEditing(true)}>Edit</button>}
             <span className="spacer" />
-            {canEdit && !a.workOrders.length && !a.children.length && !a.meters.length && <button className="lnk" onClick={() => del.mutate()}>Delete</button>}
+            {canEdit && !a.workOrders.length && !a.children.length && !a.meters.length && !a.breakdowns.length && !a.pmTasks.length && <button className="lnk" onClick={() => del.mutate()}>Delete</button>}
           </div>
           {err && <p className="err">{err}</p>}
           <h3>Work order history</h3>
@@ -573,6 +577,25 @@ export function AssetSheet({ id, onClose, onOpenAsset }: { id: string; onClose: 
               <StatusPill s={w.status} /><span>{w.ticket}</span><span className="wrap">{w.title}</span><span className="spacer" /><small className="mu">{fmtDate(w.dateOpened ?? "")}</small>
             </div>
           ))}
+          <h3>Breakdowns</h3>
+          {!a.breakdowns.length ? <p className="mu">None logged.</p> : a.breakdowns.map((b) => (
+            <div key={b.id} className="row" style={{ padding: "4px 0" }}>
+              {b.restored ? <span className="mu">Restored</span> : <span className="pill r">Still down</span>}
+              <span>{fmtDate(b.start.slice(0, 10))}{b.restored ? ` → ${fmtDate(b.restored.slice(0, 10))}` : ""}</span>
+              <span className="wrap">{b.cause || "–"}</span><span className="spacer" />{b.ticket && <small className="mu">{b.ticket}</small>}
+            </div>
+          ))}
+          <h3>PM tasks</h3>
+          {!a.pmTasks.length ? <p className="mu">None scheduled.</p> : a.pmTasks.map((t) => {
+            const late = !t.done && t.due && t.due.slice(0, 10) < new Date().toISOString().slice(0, 10);
+            return (
+              <div key={t.id} className="row" style={{ padding: "4px 0" }}>
+                {t.done ? <span className="mu">Done {fmtDate(t.done.slice(0, 10))}</span> : <span className={"pill " + (late ? "r" : "a")}>{late ? "Overdue" : "Due"} {fmtDate(t.due.slice(0, 10))}</span>}
+                <span className="wrap">{t.task}</span><span className="spacer" />{t.owner && <small className="mu">{t.owner}</small>}
+              </div>
+            );
+          })}
+          {canEdit && <p className="mu" style={{ marginTop: 4 }}>Log these in <Link to="/configuration?s=reg-b">Breakdown log</Link> or <Link to="/configuration?s=reg-pm">PM sheet</Link>, picking this equipment.</p>}
           {!!a.children.length && <><h3>Parts / sub-assets</h3>{a.children.map((c) => <div key={c.id}><button className="lnk" onClick={() => onOpenAsset(c.id)}>{c.tag} · {c.name}</button> <span className="mu">{c.status}</span></div>)}</>}
           {!!a.meters.length && <><h3>Meters</h3>{a.meters.map((m) => <div key={m.id}><Link to={`/meters?meter=${m.id}`}>{m.code}</Link> <span className="mu">{m.meterClass}</span></div>)}</>}
         </>

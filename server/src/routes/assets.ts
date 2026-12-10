@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import {
   ASSET_STATUSES, BUILDING_KINDS, scopeFor, UNIT_KINDS, UNIT_OCCUPANCY, UNIT_STATUSES, WO_OPEN, isMeterManager,
   type AssetDTO, type BuildingChangeDTO, type BuildingDTO, type UnitDTO,
+  assetLabel,
 } from "@pmd/shared";
 import { prisma, allProperties, audit } from "../db.ts";
 import { HttpError, requireTab, staffOnly } from "../auth.ts";
@@ -416,13 +417,19 @@ async function loadAsset(req: Request, id: string) {
 assetsRouter.get("/items/:id", canRead, async (req, res, next) => {
   try {
     const a = await loadAsset(req, req.params.id);
-    const [children, meters, workOrders] = await Promise.all([
+    const [children, meters, workOrders, logRows] = await Promise.all([
       prisma.asset.findMany({ where: { parentId: a.id }, select: { id: true, tag: true, name: true, status: true }, orderBy: { tag: "asc" } }),
       prisma.meter.findMany({ where: { assetId: a.id }, select: { id: true, code: true, meterClass: true } }),
       prisma.workOrder.findMany({ where: { assetId: a.id }, select: { id: true, ticket: true, title: true, status: true, dateOpened: true, priority: true, completedAt: true }, orderBy: { dateOpened: "desc" }, take: 100 }),
+      prisma.datasetRow.findMany({ where: { dataset: { in: ["b", "pm"] }, data: { path: ["asset_id"], equals: a.id } }, orderBy: { createdAt: "desc" }, take: 500 }),
     ]);
+    const d = (r: { data: unknown }) => r.data as Record<string, string>;
+    const breakdowns = logRows.filter((r) => r.dataset === "b").map((r) => ({ id: r.id, start: d(r).start || "", restored: d(r).restored || "", cause: d(r).cause || "", ticket: d(r).ticket || "" }))
+      .sort((x, y) => y.start.localeCompare(x.start));
+    const pmTasks = logRows.filter((r) => r.dataset === "pm").map((r) => ({ id: r.id, task: d(r).task || "", due: d(r).due_date || "", done: d(r).done_date || "", owner: d(r).owner || "" }))
+      .sort((x, y) => y.due.localeCompare(x.due));
     const open = await openWoCounts("assetId", [a.id]);
-    res.json({ ...assetDTO(a, open), children, meters, workOrders: workOrders.map((w) => ({ ...w, dateOpened: day(w.dateOpened), completedAt: w.completedAt?.toISOString() ?? null })) });
+    res.json({ ...assetDTO(a, open), children, meters, breakdowns, pmTasks, workOrders: workOrders.map((w) => ({ ...w, dateOpened: day(w.dateOpened), completedAt: w.completedAt?.toISOString() ?? null })) });
   } catch (e) {
     next(e);
   }
@@ -476,7 +483,11 @@ assetsRouter.patch("/items/:id", canWrite, async (req, res, next) => {
     const b = z.object(assetFields).partial().strict().parse(req.body);
     await checkLinks(a.propertyId, b.unitId, b.parentId, a.id);
     if (b.tag && b.tag !== a.tag && (await prisma.asset.findUnique({ where: { tag: b.tag } }))) throw new HttpError(409, `Asset tag ${b.tag} is already in use`);
-    await prisma.asset.update({ where: { id: a.id }, data: toDates(b) as Prisma.AssetUncheckedUpdateInput });
+    const u = await prisma.asset.update({ where: { id: a.id }, data: toDates(b) as Prisma.AssetUncheckedUpdateInput });
+    // Breakdown and PM rows linked to this asset show its label: keep it current after a tag or name change.
+    if (u.tag !== a.tag || u.name !== a.name) {
+      await prisma.$executeRaw`UPDATE "DatasetRow" SET "data" = jsonb_set("data", '{asset}', to_jsonb(${assetLabel(u)}::text)) WHERE "dataset" IN ('b', 'pm') AND "data"->>'asset_id' = ${a.id}`;
+    }
     await audit(req.user!, "asset.update", { id: a.id, fields: Object.keys(b) });
     res.json(assetDTO(await loadAsset(req, a.id), await openWoCounts("assetId", [a.id])));
   } catch (e) {
@@ -488,8 +499,9 @@ assetsRouter.delete("/items/:id", canWrite, async (req, res, next) => {
   try {
     managerOnly(req);
     const a = await loadAsset(req, req.params.id);
-    const linked = (await prisma.workOrder.count({ where: { assetId: a.id } })) + (await prisma.asset.count({ where: { parentId: a.id } })) + (await prisma.meter.count({ where: { assetId: a.id } }));
-    if (linked) throw new HttpError(400, "This asset has work orders, meters or sub-assets linked to it. Set it to Retired instead.");
+    const linked = (await prisma.workOrder.count({ where: { assetId: a.id } })) + (await prisma.asset.count({ where: { parentId: a.id } })) + (await prisma.meter.count({ where: { assetId: a.id } }))
+      + (await prisma.datasetRow.count({ where: { dataset: { in: ["b", "pm"] }, data: { path: ["asset_id"], equals: a.id } } }));
+    if (linked) throw new HttpError(400, "This asset has work orders, breakdowns, PM tasks, meters or sub-assets linked to it. Set it to Retired instead.");
     await prisma.asset.delete({ where: { id: a.id } });
     await audit(req.user!, "asset.delete", { id: a.id, tag: a.tag });
     res.json({ ok: true });

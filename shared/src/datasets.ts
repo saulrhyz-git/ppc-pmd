@@ -105,6 +105,11 @@ export const DATASETS: DatasetDef[] = [
   },
 ];
 
+/** Logs whose Asset column is a link to an Equipment record: the row keeps `asset_id`, and `asset` holds its label. */
+export const ASSET_LINKED: readonly DatasetKey[] = ["b", "pm"];
+/** How a linked asset reads in a log, a CSV and the dashboards. Importing this text links the row again. */
+export const assetLabel = (a: { tag: string; name: string }) => `${a.tag} · ${a.name}`;
+
 export const DATASET_BY_KEY: Record<DatasetKey, DatasetDef> = Object.fromEntries(DATASETS.map((x) => [x.key, x])) as Record<DatasetKey, DatasetDef>;
 
 export type Row = Record<string, string>;
@@ -188,6 +193,7 @@ export function cleanRow(key: DatasetKey, r: Record<string, unknown>): Row {
     if (c.type === "yesno" && v) v = /^y/i.test(v) ? "Yes" : /^n/i.test(v) ? "No" : v;
     out[c.key] = v;
   }
+  if (ASSET_LINKED.includes(key) && r.asset_id != null && String(r.asset_id).trim()) out.asset_id = String(r.asset_id).trim();
   return out;
 }
 

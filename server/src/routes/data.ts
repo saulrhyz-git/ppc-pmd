@@ -4,6 +4,7 @@ import { cleanRow, compute, DATASET_BY_KEY, DATASETS, legacyRowToWo, parseCsv, t
 import { prisma, allProperties, audit, getAsOf, getThresholds, scopeOf } from "../db.ts";
 import { HttpError, requireTab, staffOnly } from "../auth.ts";
 import { legacyWorkOrderRows, nextTicket } from "./workorders.ts";
+import { linkAssets } from "../assetLink.ts";
 
 /** Work orders live in their own table now; the "m" register is a read-only view of it. */
 const WO_MOVED = "Work orders are now managed on the Work Orders screen. You can still import a CSV here to add many at once.";
@@ -63,9 +64,11 @@ const rowBody = z.object({ data: z.record(z.unknown()) });
 
 async function checkRow(req: Express.Request, key: DatasetKey, raw: Record<string, unknown>) {
   const data = cleanRow(key, raw);
-  const err = validateRow(key, data);
-  if (err) throw new HttpError(400, err);
+  // A picked equipment record fills in the Asset text, so link before checking required columns.
   const scope = await scopeOf(req.user!);
+  const [linkErr] = data.property && scope.includes(data.property) ? await linkAssets(key, [data]) : [null];
+  const err = validateRow(key, data) ?? linkErr;
+  if (err) throw new HttpError(400, err);
   if (!scope.includes(data.property)) throw new HttpError(403, `You cannot add data for "${data.property}"`);
   return data;
 }
@@ -123,13 +126,19 @@ dataRouter.post("/datasets/:key/import", requireTab("data", 2), async (req, res,
     const { csv, mode } = z.object({ csv: z.string().max(10_000_000), mode: z.enum(["append", "replace"]).default("append") }).parse(req.body);
     const scope = await scopeOf(req.user!);
     const parsed = parseCsv(csv);
-    const ok: Row[] = [], rejected: { line: number; message: string }[] = [];
+    let ok: Row[] = [];
+    const lines: number[] = [], rejected: { line: number; message: string }[] = [];
     parsed.forEach((raw, i) => {
       const r = cleanRow(key, raw);
       const err = validateRow(key, r) ?? (!scope.includes(r.property) ? `building "${r.property}" is not one of yours (or does not exist yet)` : null);
       if (err) rejected.push({ line: i + 2, message: err });
-      else ok.push(r);
+      else { ok.push(r); lines.push(i + 2); }
     });
+    // Breakdown and PM rows must name equipment that exists (by tag, name or "TAG · Name").
+    const linkErrs = await linkAssets(key, ok);
+    linkErrs.forEach((e, i) => { if (e) rejected.push({ line: lines[i], message: e }); });
+    ok = ok.filter((_r, i) => !linkErrs[i]);
+    rejected.sort((a, b) => a.line - b.line);
     if (key === "m") {
       if (mode === "replace") throw new HttpError(400, "Replace is not available for work orders. Use append; rows whose ticket already exists are skipped.");
       const today = new Date().toISOString().slice(0, 10);
