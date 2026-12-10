@@ -50,3 +50,24 @@ test("csv round trip", () => {
   const back = parseCsv(toCsv("pr", rows));
   assert.deepEqual(back[0], rows[0]);
 });
+
+test("Needs Focus signals: Red first, Safety and security first, then furthest past the line", () => {
+  const d = compute({ asOf: "2026-12-10", properties: SAMPLE_PROPERTIES, rows: sampleRows("2026-12-10"), thresholds: DEFAULT_THRESHOLDS });
+  for (const p of d.properties) {
+    const firstAmber = p.issues.findIndex((x) => x.level === "a");
+    if (firstAmber >= 0) assert.ok(p.issues.slice(firstAmber).every((x) => x.level === "a"), `${p.name}: Amber before Red`);
+    for (let i = 1; i < p.issues.length; i++) if (p.issues[i].level === p.issues[i - 1].level) assert.ok(p.issues[i - 1].severity >= p.issues[i].severity, `${p.name}: severity order`);
+    const s1 = p.issues.find((x) => x.key === "s1");
+    if (s1?.level === "r") assert.equal(p.issues[0].key, "s1", `${p.name}: Red safety signal leads`);
+  }
+});
+
+test("an expired permit outranks a mild Red KPI", () => {
+  const rows = {
+    pr: [{ property: "X", permit: "Fire safety certificate", expiry: "2026-11-01" }],
+    bg: [{ property: "X", month: "2026-11", budget: "100", actual: "101" }],
+  };
+  const d = compute({ asOf: "2026-12-10", properties: [{ name: "X", section: "S" }], rows, thresholds: DEFAULT_THRESHOLDS });
+  const reds = d.properties[0].issues.filter((x) => x.level === "r");
+  assert.equal(reds[0].key, "m7");
+});

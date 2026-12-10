@@ -43,13 +43,22 @@ export interface Slip {
 export interface Contract { no: string; name: string; vendor: string; type: string; start: string; end: string; days: number; value: number; renewalStatus: string; owner: string; reason: string; actionTaken: string; level: Level }
 export interface Recurring { asset: string; category: string; count: number; level: Level; reason: string; actionTaken: string }
 
+/**
+ * Severity order of a building's signals, used after Red before Amber:
+ * 2 = Safety and security, 1 = a permit or contract that has already expired (legal exposure),
+ * 0 = everything else. Inside a tier, the KPI furthest past its line comes first.
+ */
+export const SIGNAL_TIER = (key: string, level: Level, value: string): number =>
+  key === "s1" ? 2 : (key === "m7" || key === "ct") && level === "r" && /expired/i.test(value) ? 1 : 0;
+
 export interface PropertyResult {
   name: string;
   section: string;
   kpis: Kpi[];
   score: number;
   red: number;
-  issues: { level: Level; text: string; key: string }[];
+  /** Red and Amber KPIs, most severe first (see SIGNAL_TIER). The Needs Focus brief shows the first three. */
+  issues: { level: Level; text: string; key: string; severity: number }[];
   openWorkOrders: OpenWO[];
   completedWork: CompletedWork[];
   reactive: { reactive: number; preventive: number; requests: number; total: number; pct: number };
@@ -316,7 +325,31 @@ export function compute(input: EngineInput): Dashboard {
     const w = input.weights?.[name] ?? { r: 3, a: 1 };
     const score = kpis.reduce((s, k) => s + (k.level === "r" ? w.r : k.level === "a" ? w.a : 0), 0);
     const red = kpis.filter((k) => k.level === "r").length;
-    const issues = kpis.filter((k) => k.level !== "g").map((k) => ({ level: k.level, text: k.info, key: k.key })).sort((a, b) => Number(b.level === "r") - Number(a.level === "r"));
+    // How far past its line each KPI is: 0 at the Amber line, 1 at the Red line, more beyond it.
+    const lower = (v: number | null, t: { r: number; a: number }) => (v == null ? 0 : (t.a - v) / Math.max(t.a - t.r, 1e-6));
+    const higher = (v: number | null, t: { r: number; a: number }) => (v == null ? 0 : (v - t.a) / Math.max(t.r - t.a, 1e-6));
+    const expiry = (days: number | undefined, warn: number) => (days == null ? 0 : days < 0 ? 1 + -days / 30 : (warn - days) / Math.max(warn, 1));
+    const behind = Math.max(0, ...projects.map((p) => -p.variance));
+    const breach: Record<string, number> = {
+      m1: lower(m1, TH.m1),
+      up: Math.max(lower(upV, TH.up), upN / 2),
+      m4: higher(maxOcc, TH.m4),
+      m5: higher(Math.max(0, ...recurring.map((r) => r.count)), TH.m5),
+      m6: lower(pmPct, TH.m6),
+      m7: expiry(worstPermit?.days, TH.m7.a),
+      m11: higher(budPct, TH.m11),
+      mt: mttrN ? higher(mttr, TH.mt) : 0,
+      rw: rwT ? higher(rwX, TH.rw) : 0,
+      cr: lower(crV, TH.cr),
+      cx: higher(rtV, TH.cx),
+      pj: delayed.length ? Math.max(1, higher(behind, TH.pj)) : atRisk.length ? 0.5 : 0,
+      ct: expiry(contracts[0]?.days, TH.ct.a),
+      s1: incBase > 0 ? lower(incRed, TH.s1) : incCur,
+    };
+    const issues = kpis
+      .filter((k) => k.level !== "g")
+      .map((k) => ({ level: k.level, text: k.info, key: k.key, severity: Math.round((SIGNAL_TIER(k.key, k.level, k.value) * 100 + Math.max(0, breach[k.key] ?? 0)) * 100) / 100 }))
+      .sort((a, b) => Number(b.level === "r") - Number(a.level === "r") || b.severity - a.severity);
 
     return {
       name, section: pp.section || "Unassigned", kpis, score, red, issues,

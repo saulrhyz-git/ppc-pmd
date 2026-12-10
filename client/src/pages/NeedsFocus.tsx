@@ -10,7 +10,9 @@ export default function NeedsFocus() {
   return (
     <Screen>
       {(props) => {
-        const flagged = props.filter((p) => p.issues.length);
+        // Ranked by Red KPIs (Safety and security included), then attention score. Only buildings
+        // with a Red or Amber issue are listed; their issues come from the engine most severe first.
+        const flagged = props.filter((p) => p.issues.length).sort((a, b) => b.red - a.red || b.score - a.score);
         return (
           <>
             <p className="mu">Tip: tap any building or issue for details.</p>
@@ -25,9 +27,9 @@ export default function NeedsFocus() {
                       <span className="rk" style={{ position: "static" }}>{i + 1}</span>
                       <h3 className="sbh" style={{ margin: 0 }}>{p.name}</h3>
                       <span className="spacer" />
-                      <Pill level={p.red ? "r" : "a"}>{p.red ? `${p.red} Red` : "Amber"}</Pill>
+                      <Pill level={p.red ? "r" : "a"}>{p.red ? `${p.red} Red` : "Amber only"}</Pill>
                     </div>
-                    <div className="mu" style={{ margin: "4px 0" }}>{p.section} · score {p.score}</div>
+                    <div className="mu" style={{ margin: "4px 0" }}>{p.section} · attention score {p.score}</div>
                     <ul>
                       {p.issues.slice(0, 3).map((x) => (
                         <li key={x.key} className="sbi" onClick={(e) => { e.stopPropagation(); setKpi({ p, k: p.kpis.find((k) => k.key === x.key)! }); }}>
