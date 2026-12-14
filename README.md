@@ -224,7 +224,42 @@ The old "Work orders (master log)" register was moved into the work order table 
 migration (each row's original data is kept in `legacyData`). On the Data screen that register is now read-only;
 CSV import still adds work orders.
 
-**Backups.** Back up the database (`pg_dump pmd`) and the `UPLOAD_DIR` folder, which holds tenant photos and files.
+**Backups.** Use **Admin > Backup & Restore** (Department Head only). See [Backup & Restore](#backup--restore) below.
+
+## Backup & Restore
+
+The Department Head can back up the whole system (database and every uploaded photo and file), download backups
+for safekeeping, upload a backup and restore from it, and set any number of backup schedules
+(every few hours, daily, weekly or monthly, each keeping its own newest N backups). Schedules run inside the app
+in `BACKUP_TIMEZONE` (Asia/Manila by default); if the server was off at a run time it makes one catch-up backup on start.
+
+**Set-up on the server (once):**
+
+1. Install the PostgreSQL client tools at the same major version as the database, or newer
+   (`pg_dump`, `pg_restore`, `psql`; on Ubuntu they come with the `postgresql` package). Set `PG_BIN_DIR` if they are not on the PATH.
+2. Add `BACKUP_KEY` to `.env` (`openssl rand -hex 32`) and store a copy of it somewhere safe, away from the backups.
+   Without the key no backup can be opened. Do not change it once backups exist.
+3. Optionally set `BACKUP_DIR` (default `/var/lib/pmd/backups`); the app's user must be able to write there.
+4. Restart the app. The Backup & Restore screen lists anything still missing.
+
+**How it is protected:**
+
+- Only Department Heads can open it. Making, downloading, uploading, restoring and scheduling need the person's password
+  again (good for 10 minutes); a restore needs the password once more and the word RESTORE typed. Password tries are rate-limited.
+- Every backup file is encrypted and sealed with AES-256-GCM using a key derived from `BACKUP_KEY`. A file that was altered,
+  is incomplete or was made with another key is refused, so a tampered or foreign file can never be restored.
+  Each backup also shows a SHA-256 check code to verify a downloaded copy.
+- Backups live in `BACKUP_DIR` (owner-only permissions), outside the web app, and are only served through the signed-in download.
+- Database passwords are passed to the PostgreSQL tools in the environment, never on the command line.
+- A restore first checks the whole file, refuses backups from a newer app version, makes a safety backup of the current system,
+  then replaces the database in **one transaction** (if anything fails, nothing changes). Uploaded files are then made to match
+  the backup, older backups are migrated up to this version, and everyone except the person restoring is signed out.
+  While the database is being replaced, the app answers every other request with "being restored".
+- Every action is written to the audit log and to `BACKUP_DIR/activity.log`, which a restore does not erase.
+
+What a backup does **not** hold: the `.env` file (keep your secrets separately) and staff sign-in sessions.
+To move to a new server: install the app, copy `.env` (with the same `BACKUP_KEY`), run the migrations, sign in with a
+seeded Department Head, upload the downloaded `.pmdbak` file on Backup & Restore and restore it.
 
 ## Project layout
 

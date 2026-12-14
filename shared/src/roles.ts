@@ -27,6 +27,7 @@ export const TABS = [
   ["ast", "Configuration"],
   ["prt", "Portal Access"],
   ["set", "Settings"],
+  ["bak", "Backup & Restore"],
 ] as const;
 export type TabKey = (typeof TABS)[number][0];
 
@@ -36,7 +37,7 @@ export const NAV_GROUPS: readonly { label: string; tabs: readonly TabKey[] }[] =
   { label: "Daily work", tabs: ["wos", "wo", "mtr", "data"] },
   { label: "Performance", tabs: ["as", "pm", "bud", "pjm"] },
   { label: "Compliance", tabs: ["per", "ct", "sf"] },
-  { label: "Admin", tabs: ["ast", "prt", "set"] },
+  { label: "Admin", tabs: ["ast", "prt", "set", "bak"] },
 ];
 
 /** 0 = hidden, 1 = view, 2 = view and edit. */
@@ -46,6 +47,7 @@ export function defaultTabs(role: Role): TabAccess {
   const o: TabAccess = {};
   for (const [k] of TABS) {
     if (role === "Tenant") o[k] = 0;
+    else if (k === "bak") o[k] = role === "Department Head" ? 1 : 0; // the server allows backups to Department Heads only
     else if (role === "Technician") o[k] = k === "wos" || k === "mtr" ? 2 : k === "set" || k === "ast" ? 1 : 0;
     else if (k === "prt") o[k] = role === "General Manager" ? 1 : 2; // owner / tenant portal invitations
     else if (k === "ast" || k === "mtr") o[k] = role === "General Manager" ? 1 : 2;

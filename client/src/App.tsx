@@ -21,6 +21,7 @@ import PortalAccess from "./pages/PortalAccess";
 import Configuration from "./pages/Configuration";
 import Registers from "./pages/Registers";
 import Meters from "./pages/Meters";
+import Backups from "./pages/Backups";
 import { TAB_PATH } from "./Layout";
 import { TABS } from "@pmd/shared";
 
@@ -94,6 +95,7 @@ export default function App() {
         <Route path="registers" element={<Guard tab="data"><Registers /></Guard>} />
         <Route path="data" element={<ToConfig />} />
         <Route path="settings" element={<Guard tab="set"><Settings /></Guard>} />
+        <Route path="backups" element={user.role === "Department Head" ? <Backups /> : <Navigate to="/" replace />} />
         <Route path="portal-access" element={<Guard tab="prt"><PortalAccess /></Guard>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

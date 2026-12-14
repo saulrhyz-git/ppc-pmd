@@ -73,7 +73,7 @@ function UserForm({ u, onClose }: { u: Draft; onClose: () => void }) {
           <label className="row" style={{ margin: "8px 0" }}><input type="checkbox" checked={f.canApprove} onChange={(e) => set("canApprove", e.target.checked)} /> Can approve</label>
           <div className="ff"><span className="mu">Screen access</span>
             <Table head={["Screen", "Access"]}>
-              {TABS.filter(([k]) => k !== "set").map(([k, l]) => (
+              {TABS.filter(([k]) => k !== "set" && k !== "bak").map(([k, l]) => (
                 <tr key={k}><td>{l}</td><td>
                   <select className="in" value={f.tabs[k] ?? 0} onChange={(e) => set("tabs", { ...f.tabs, [k]: +e.target.value as 0 | 1 | 2 } as TabAccess)}>
                     <option value={0}>Hidden</option><option value={1}>View</option>{EDITABLE_TABS.includes(k) && <option value={2}>View and edit</option>}
