@@ -77,6 +77,8 @@ function HistoryCharts({ props }: { props: PropertyResult[] }) {
   );
 }
 
+const hrs = (h: number | null) => (h == null ? "–" : h < 1 ? Math.round(h * 60) + " min" : Math.round(h * 10) / 10 + " h");
+
 function Summary({ props }: { props: PropertyResult[] }) {
   const th = useDashboard().data!.thresholds;
   const open = props.flatMap((p) => p.slips.filter((s) => !s.closed).map((s) => ({ ...s, p: p.name })));
@@ -86,16 +88,22 @@ function Summary({ props }: { props: PropertyResult[] }) {
       <HistoryCharts props={props} />
       <ConcernsInboxCard />
       <Card title="Concern slips" sub="Every client concern is logged on a concern slip. A slip is closed only when the concern is actually resolved; recording the action plan does not close it.">
-        <Table head={["Building", "Received", "Responded", "Avg response", "Resolved in time", "Open slips"]}>
+        <p className="mu">The KPIs (coloured) use slips received in the reporting month, {props[0]?.concerns.period.label ?? "last month"}. Slips received this month are shown under {props[0]?.concerns.monthToDate.label ?? "this month"} and move into the KPIs in next month's report.</p>
+        <Table head={["Building", "Received", "Avg response", "Avg resolution", "Resolved in time", "Received", "Avg response", "Avg resolution", "Resolved in time", "Open slips"]}>
+          <tr className="mu"><td></td><td colSpan={4}><b>{props[0]?.concerns.period.label}</b> (reporting month)</td><td colSpan={4}><b>{props[0]?.concerns.monthToDate.label}</b></td><td></td></tr>
           {props.map((p) => {
-            const k = p.kpis.find((x) => x.key === "cx")!, c = p.kpis.find((x) => x.key === "cr")!;
+            const k = p.kpis.find((x) => x.key === "cx")!, c = p.kpis.find((x) => x.key === "cr")!, P = p.concerns.period, M = p.concerns.monthToDate;
             return (
               <tr key={p.name}>
                 <td><b>{p.name}</b></td>
-                <td>{p.slips.length}</td>
-                <td>{p.slips.filter((s) => s.responded).length}</td>
+                <td>{P.received}</td>
                 <td><Pill level={k.level}>{k.value}</Pill></td>
+                <td>{hrs(P.avgResolutionHours)}</td>
                 <td><Pill level={c.level}>{c.value}</Pill></td>
+                <td>{M.received}</td>
+                <td>{M.avgResponseMin == null ? "–" : Math.round(M.avgResponseMin * 10) / 10 + " min"}</td>
+                <td>{hrs(M.avgResolutionHours)}</td>
+                <td>{M.resolvedPct == null ? "–" : `${M.resolvedPct}% (${M.resolvedOk}/${M.resolvedOf})`}</td>
                 <td>{p.slips.filter((s) => !s.closed).length}</td>
               </tr>
             );

@@ -71,3 +71,20 @@ test("an expired permit outranks a mild Red KPI", () => {
   const reds = d.properties[0].issues.filter((x) => x.level === "r");
   assert.equal(reds[0].key, "m7");
 });
+
+test("concern slips received this month show month-to-date figures before they reach the KPIs", () => {
+  const cs = [
+    { control_no: "1", property: "X", date_received: "2026-12-01 15:00", date_responded: "2026-12-01 15:01", resolution_date: "2026-12-01 15:38", date_closed: "2026-12-01 15:38" },
+    { control_no: "2", property: "X", date_received: "2026-12-02 09:03", date_responded: "2026-12-02 09:04", resolution_date: "2026-12-02 09:30", date_closed: "2026-12-02 09:30" },
+    { control_no: "3", property: "X", date_received: "2026-11-20 10:00", date_responded: "2026-11-20 10:10", resolution_date: "2026-11-20 12:00", date_closed: "2026-11-20 12:00" },
+  ];
+  const p = compute({ asOf: "2026-12-14", properties: [{ name: "X", section: null }], rows: { cs }, thresholds: DEFAULT_THRESHOLDS }).properties[0];
+  assert.equal(p.concerns.period.received, 1);
+  assert.equal(p.concerns.period.avgResponseMin, 10);
+  assert.equal(p.concerns.period.avgResolutionHours, 2);
+  assert.equal(p.concerns.monthToDate.label, "Dec 2026 to date");
+  assert.equal(p.concerns.monthToDate.received, 2);
+  assert.equal(p.concerns.monthToDate.avgResponseMin, 1);
+  assert.equal(p.concerns.monthToDate.resolvedPct, 100);
+  assert.equal(p.kpis.find((k) => k.key === "cx")!.value, "10 min");
+});

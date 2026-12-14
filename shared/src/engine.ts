@@ -40,6 +40,12 @@ export interface Slip {
   concern: string; actionTaken: string; workOrder: string; state: "Open" | "With work order" | "Needs work order" | "Closed";
   closed: boolean; resolutionHours: number | null; responseMinutes: number | null; ageHours: number; issues: string[];
 }
+/** Concern slip figures for one window of received dates. Averages are null when nothing in the window has the date. */
+export interface ConcernStats {
+  label: string; received: number; responded: number; avgResponseMin: number | null; avgResolutionHours: number | null;
+  /** Routine slips (no work order) resolved within the response threshold, out of those that can be judged. */
+  resolvedOk: number; resolvedOf: number; resolvedPct: number | null;
+}
 export interface Contract { no: string; name: string; vendor: string; type: string; start: string; end: string; days: number; value: number; renewalStatus: string; owner: string; reason: string; actionTaken: string; level: Level }
 export interface Recurring { asset: string; category: string; count: number; level: Level; reason: string; actionTaken: string }
 
@@ -73,6 +79,8 @@ export interface PropertyResult {
   incidents: Incident[];
   uptime: { month: string; rows: UptimeRow[]; uptime: number | null; interruptions: number };
   slips: Slip[];
+  /** period = the reporting month (the KPIs); monthToDate = the current month so far, so new slips show before the month ends. */
+  concerns: { period: ConcernStats; monthToDate: ConcernStats };
   contracts: Contract[];
 }
 
@@ -279,11 +287,24 @@ export function compute(input: EngineInput): Dashboard {
         responseMinutes: rs ? (rs.getTime() - rc0.getTime()) / 6e4 : null, ageHours: (asof.getTime() - rc0.getTime()) / 36e5, issues,
       }];
     });
+    const stats = (list: Slip[], label: string): ConcernStats => {
+      const crD = list.filter((s) => !s.workOrder && (s.resolutionHours != null || (!s.closed && s.ageHours > TH.rs.a)));
+      const ok = crD.filter((s) => s.resolutionHours != null && s.resolutionHours <= TH.rs.a).length;
+      const rt = list.filter((s) => s.responseMinutes != null), rh = list.filter((s) => s.resolutionHours != null);
+      return {
+        label, received: list.length, responded: rt.length,
+        avgResponseMin: rt.length ? rt.reduce((a, s) => a + s.responseMinutes!, 0) / rt.length : null,
+        avgResolutionHours: rh.length ? rh.reduce((a, s) => a + s.resolutionHours!, 0) / rh.length : null,
+        resolvedOk: ok, resolvedOf: crD.length, resolvedPct: crD.length ? Math.round((ok / crD.length) * 100) : null,
+      };
+    };
     const slipsP = slips.filter((s) => inP(D(s.received)!));
-    const crL = slipsP.filter((s) => !s.workOrder), crD = crL.filter((s) => s.resolutionHours != null || (!s.closed && s.ageHours > TH.rs.a)), crOk = crD.filter((s) => s.resolutionHours != null && s.resolutionHours <= TH.rs.a);
-    const crV = crD.length ? Math.round((crOk.length / crD.length) * 100) : null;
-    const rtR = slipsP.filter((s) => s.responseMinutes != null), rtV = rtR.length ? rtR.reduce((a, s) => a + s.responseMinutes!, 0) / rtR.length : null;
-    const rtNone = slipsP.length - rtR.length;
+    const cP = stats(slipsP, MN3[ms.getMonth()] + " " + ms.getFullYear());
+    const cM = stats(slips.filter((s) => { const d = D(s.received)!; return d >= me && d <= asof; }), MN3[me.getMonth()] + " " + me.getFullYear() + " to date");
+    const crV = cP.resolvedPct, rtV = cP.avgResponseMin;
+    const rtNone = cP.received - cP.responded;
+    // When the reporting month has no slips, say so and point at this month's figures instead of a bare "–".
+    const mtdNote = (v: number | null, unit: string) => cM.received ? `; ${cM.received} received in ${cM.label}` + (v == null ? "" : `, ${unit}`) + " (counts in next month's report)" : "";
 
     history.byProperty[name] = hm.map((m) => slips.filter((s) => { const d = D(s.received)!; return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); }).length);
     history.byTrade[name] = Object.fromEntries(TRADES.map((t) => [t, hm.map((m) => slips.filter((s) => { const d = D(s.received)!; return s.trade === t && d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); }).length)]));
@@ -315,8 +336,8 @@ export function compute(input: EngineInput): Dashboard {
       { key: "m11", label: "Budget Monitoring", value: budPct + "%", level: lv(budPct > TH.m11.r, budPct > TH.m11.a), info: `Operating expenses at ${budPct}% of budget year to date` + (lastNote?.reason ? ` (${lastNote.reason})` : ""), target: `Target ≤ ${TH.m11.a}%` },
       { key: "mt", label: "MTTR (h)", value: mttrN ? r1(mttr) + " h" : "–", level: mttrN ? lv(mttr > TH.mt.r, mttr > TH.mt.a) : "g", info: mttrN ? `Mean time to restore ${r1(mttr)} h across ${mttrN} breakdown${mttrN === 1 ? "" : "s"} (target ${TH.mt.a} h or less)` : "No breakdowns recorded", target: `Target ≤ ${TH.mt.a} h` },
       { key: "rw", label: "Reactive work orders", value: rwT ? rwX + "%" : "–", level: rwT ? lv(rwX > TH.rw.r, rwX > TH.rw.a) : "g", info: rwT ? `Reactive work orders are ${rwX}% of the work completed last month (${rwR} reactive, ${rwV} preventive, ${rwQ} requests/improvement; target ${TH.rw.a}% or less)` : "No work completed last month", target: `Target ≤ ${TH.rw.a}%` },
-      { key: "cr", label: "Routine concerns resolved in 24 h", value: crV == null ? "–" : crV + "%", level: crV == null ? "g" : lv(crV < TH.cr.r, crV < TH.cr.a), info: crV == null ? "No routine concerns to measure last month" : `${crV}% of routine tenant concerns resolved within ${TH.rs.a} hours (${crOk.length} of ${crD.length}; target ${TH.cr.a}% or more)`, target: `Target ≥ ${TH.cr.a}%` },
-      { key: "cx", label: "Concerns Response Time", value: rtV == null ? "–" : r1(rtV) + " min", level: rtV == null ? "g" : lv(rtV > TH.cx.r, rtV > TH.cx.a), info: rtV == null ? "No concerns responded to last month" : `Average response time ${r1(rtV)} minutes across ${rtR.length} concern${rtR.length === 1 ? "" : "s"} last month (target ${TH.cx.a} min or less)` + (rtNone ? `; ${rtNone} with no response recorded` : ""), target: `Target ≤ ${TH.cx.a} min` },
+      { key: "cr", label: "Routine concerns resolved in 24 h", value: crV == null ? "–" : crV + "%", level: crV == null ? "g" : lv(crV < TH.cr.r, crV < TH.cr.a), info: crV == null ? `No routine concerns to measure in ${cP.label}` + mtdNote(cM.resolvedPct, `${cM.resolvedPct}% resolved within ${TH.rs.a} h so far`) : `${crV}% of routine tenant concerns resolved within ${TH.rs.a} hours (${cP.resolvedOk} of ${cP.resolvedOf}; target ${TH.cr.a}% or more)`, target: `Target ≥ ${TH.cr.a}%` },
+      { key: "cx", label: "Concerns Response Time", value: rtV == null ? "–" : r1(rtV) + " min", level: rtV == null ? "g" : lv(rtV > TH.cx.r, rtV > TH.cx.a), info: rtV == null ? `No concerns responded to in ${cP.label}` + mtdNote(cM.avgResponseMin, `average response ${r1(cM.avgResponseMin ?? 0)} min so far`) : `Average response time ${r1(rtV)} minutes across ${cP.responded} concern${cP.responded === 1 ? "" : "s"} last month (target ${TH.cx.a} min or less)` + (rtNone ? `; ${rtNone} with no response recorded` : ""), target: `Target ≤ ${TH.cx.a} min` },
       { key: "pj", label: "CAPEX / projects", value: !projects.length ? "–" : delayed.length ? delayed.length + " delayed" : atRisk.length ? atRisk.length + " at risk" : "On plan", level: lv(delayed.length > 0, atRisk.length > 0), info: !projects.length ? "No projects on file" : delayed.length ? `${delayed.length} project${delayed.length === 1 ? "" : "s"} delayed: ${delayed.slice(0, 2).map((p) => p.name).join(", ")}` : atRisk.length ? `${atRisk.length} project${atRisk.length === 1 ? "" : "s"} at risk or on hold` : "All projects on plan", target: `Within ${TH.pj.a} pts of plan` },
       { key: "ct", label: "Contracts", value: !contracts.length ? "–" : contracts[0].days < 0 ? contracts.filter((c) => c.days < 0).length + " expired" : contracts[0].days + " d", level: contracts.length ? contracts[0].level : "g", info: !contracts.length ? "No contracts on file" : contracts[0].days < 0 ? `${contracts[0].name} contract expired ${-contracts[0].days} days ago` : `${contracts[0].name} contract ends in ${contracts[0].days} days`, target: `Renew > ${TH.ct.a} d before end` },
       { key: "s1", label: "Monthly incident reduction", value: incBase > 0 ? incRed + "%" : incCur ? incCur + " new" : "0", level: incBase > 0 ? lv(incRed < TH.s1.r, incRed < TH.s1.a) : incCur ? "r" : "g", info: incBase > 0 ? `Safety and security: incidents in ${prevMonth}: ${incCur} vs ${incBase} in ${prevPrevMonth}, ${incRed >= 0 ? "a reduction of " : "an increase of "}${Math.abs(incRed)}% (target ${TH.s1.a}% reduction or more)` : incCur ? `Safety and security: ${incCur} incident(s) in ${prevMonth} and none in ${prevPrevMonth}` : `No incidents in ${prevMonth} or ${prevPrevMonth}`, target: `Target ≥ ${TH.s1.a}% reduction` },
@@ -357,7 +378,7 @@ export function compute(input: EngineInput): Dashboard {
       closedInPeriod: { total: clTotal, onTime: clOnTime }, recurring, breakdowns, mttr: { count: mttrN, hours: r1(mttr), downtime },
       pm: { total: pmTotal, onTime: pmOn, pct: pmPct, flagged: pmFlagged, all: pmAll }, permits,
       opex: { ytdBudget: ytdB, ytdActual: ytdA, pct: budPct, months }, projects, incidents,
-      uptime: { month: upMonth, rows: upLatest, uptime: upV, interruptions: upN }, slips, contracts,
+      uptime: { month: upMonth, rows: upLatest, uptime: upV, interruptions: upN }, slips, concerns: { period: cP, monthToDate: cM }, contracts,
     };
   });
 
