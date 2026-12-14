@@ -70,6 +70,28 @@ export const canAssign = (u: WoActor) => isWoManager(u.role);
 export const canEditDetails = (u: WoActor) => isWoManager(u.role);
 export const canEditWorkNotes = (u: WoActor, wo: { assigneeIds: string[] }) => isWoManager(u.role) || wo.assigneeIds.includes(u.id);
 
+/**
+ * How far back the work order date may be set, in days before the day it is encoded.
+ * Emergency work is often done first and logged later; supervisors may log further back.
+ */
+export const WO_BACKDATE_DAYS = { manager: 90, other: 7 } as const;
+export const maxBackdateDays = (u: WoActor) => (isWoManager(u.role) ? WO_BACKDATE_DAYS.manager : WO_BACKDATE_DAYS.other);
+
+/** Whole days from date a to date b (both YYYY-MM-DD). */
+export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+
+/**
+ * Checks a work order date against the day it is encoded (YYYY-MM-DD).
+ * Returns an error message, or "" when the date is fine.
+ * One day of slack in the future allows for time zones between the browser and the server.
+ */
+export function checkWoDate(dateOpened: string, encodedOn: string, maxBack: number): string {
+  const back = daysBetween(dateOpened, encodedOn);
+  if (back < -1) return "The work order date cannot be in the future";
+  if (back > maxBack) return `The work order date can be at most ${maxBack} days before it is encoded`;
+  return "";
+}
+
 export interface WoUserRef { id: string; name: string; role: string }
 
 export interface WoEventDTO {
@@ -130,8 +152,11 @@ export interface WorkOrderDTO {
   assetName: string | null;
   assignees: WoUserRef[];
   createdByName: string | null;
+  /** When it was keyed into the system (the work order date, dateOpened, can be earlier). */
   createdAt: string;
   updatedAt: string;
+  /** Came from the old register or a CSV import, so createdAt is the import time. */
+  imported: boolean;
   events?: WoEventDTO[];
   /** Photos, on the single work order response only. */
   photos?: WoPhotoDTO[];

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import {
   ACTIVITY_TYPES, TRADES, WO_ASSIGNABLE_ROLES, WO_NEEDS_NOTE, WO_PRIORITIES, WO_STATUSES,
-  allowedMoves, canAssign, canEditDetails, canEditWorkNotes, scopeFor, woToLegacyRow,
+  allowedMoves, canAssign, canEditDetails, canEditWorkNotes, checkWoDate, maxBackdateDays, scopeFor, woToLegacyRow,
   isWoManager, type Role, type SessionUser, type WoStatus, type WorkOrderDTO,
 } from "@pmd/shared";
 import { prisma, allProperties, audit, scopeOf } from "../db.ts";
@@ -45,6 +45,7 @@ export function toDTO(w: WoFull | WoWithEvents): WorkOrderDTO {
     unitId: w.unitId, unitCode: w.unit?.code ?? null, assetId: w.assetId, assetTag: w.assetRec?.tag ?? null, assetName: w.assetRec?.name ?? null,
     assignees: w.assignees.map((a) => a.user),
     createdByName: w.createdBy?.name ?? null, createdAt: w.createdAt.toISOString(), updatedAt: w.updatedAt.toISOString(),
+    imported: w.legacyData != null,
   };
   if ("events" in w) {
     dto.events = w.events.map((e) => ({
@@ -197,6 +198,9 @@ const createBody = z.object({
   unitId: details.unitId.default(null),
   assetId: details.assetId.default(null),
   dateOpened: date.optional(),
+  /** Work already finished before it was encoded: the day it was completed, and what was done. */
+  completedOn: date.optional(),
+  actionTaken: z.string().trim().max(4000).default(""),
   assigneeIds: z.array(z.string()).max(20).default([]),
   concernId: z.string().optional(),
 });
@@ -210,14 +214,25 @@ workOrdersRouter.post("/", canWrite, async (req, res, next) => {
     if (assigneeIds.length && !canAssign(u)) throw new HttpError(403, "Only supervisors can assign work orders");
     await checkAssignees(b.property, assigneeIds);
     await checkLinks(b.property, b.unitId, b.assetId);
-    const opened = b.dateOpened ?? day(new Date());
-    if (b.targetDate < opened) throw new HttpError(400, "The target date is before the date opened");
+    const now = new Date();
+    const opened = b.dateOpened ?? day(now);
+    const dateErr = checkWoDate(opened, day(now), maxBackdateDays(u));
+    if (dateErr) throw new HttpError(400, dateErr);
+    if (b.targetDate < opened) throw new HttpError(400, "The target date is before the work order date");
+    const completedOn = b.completedOn;
+    if (completedOn) {
+      if (!isWoManager(u.role)) throw new HttpError(403, "Only supervisors can log work that is already completed");
+      if (completedOn < opened) throw new HttpError(400, "The completion date is before the work order date");
+      if (checkWoDate(completedOn, day(now), maxBackdateDays(u))) throw new HttpError(400, "The completion date cannot be in the future");
+      if (!b.actionTaken) throw new HttpError(400, "Describe the work done");
+    }
+    const late = opened < day(now);
     let concern = null;
     if (b.concernId) {
       concern = await prisma.concern.findUnique({ where: { id: b.concernId } });
       if (!concern || concern.property !== b.property) throw new HttpError(400, "That concern is not for this building");
     }
-    const { assigneeIds: _a, concernId: _c, dateOpened: _d, ...fields } = b;
+    const { assigneeIds: _a, concernId: _c, dateOpened: _d, completedOn: _co, ...fields } = b;
     // A concern raised for a unit (owner/tenant portal) carries its unit over.
     if (!fields.unitId && concern?.unitId) fields.unitId = concern.unitId;
     // Keep the text column filled for the dashboards and CSV exports.
@@ -229,12 +244,18 @@ workOrdersRouter.post("/", canWrite, async (req, res, next) => {
       const w = await tx.workOrder.create({
         data: {
           ...fields, reportedBy: b.reportedBy ?? u.name, ticket: await nextTicket(tx), dateOpened: new Date(opened), targetDate: new Date(b.targetDate),
-          status: assigneeIds.length ? "Assigned" : "New", concernId: concern?.id, createdById: u.id, updatedById: u.id,
+          status: completedOn ? "Completed" : assigneeIds.length ? "Assigned" : "New", concernId: concern?.id, createdById: u.id, updatedById: u.id,
+          ...(completedOn ? { completedAt: completedOn === day(now) ? now : new Date(completedOn + "T12:00:00Z") } : {}),
           assignees: { create: assigneeIds.map((userId) => ({ userId, assignedById: u.id })) },
         },
         include,
       });
-      await event(tx, w.id, u, "created", { toStatus: w.status, message: concern ? `Created from tenant concern ${concern.controlNo}` : "" });
+      const msgs = [
+        concern ? `Created from tenant concern ${concern.controlNo}` : "",
+        late ? `Encoded after the fact: work order date ${opened}` : "",
+        completedOn ? `Logged as already completed on ${completedOn}: ${b.actionTaken}` : "",
+      ].filter(Boolean);
+      await event(tx, w.id, u, "created", { toStatus: w.status, message: msgs.join("\n") });
       if (assigneeIds.length) await event(tx, w.id, u, "assign", { message: "Assigned to " + w.assignees.map((a) => a.user.name).join(", "), detail: { added: assigneeIds } });
       if (concern?.slipRowId) {
         const slip = await tx.datasetRow.findUnique({ where: { id: concern.slipRowId } });
@@ -252,7 +273,7 @@ workOrdersRouter.post("/", canWrite, async (req, res, next) => {
 // ---------- edit details ----------
 const LABELS: Record<string, string> = {
   title: "title", description: "description", activityType: "activity type", trade: "trade", priority: "priority", location: "location", asset: "asset",
-  reportedBy: "reported by", tenant: "tenant", targetDate: "target date", estCost: "estimated cost", chargeable: "chargeable", ownerName: "owner",
+  reportedBy: "reported by", tenant: "tenant", dateOpened: "work order date", targetDate: "target date", estCost: "estimated cost", chargeable: "chargeable", ownerName: "owner",
   unitId: "unit", assetId: "asset record",
   actionTaken: "action taken", rootCause: "root cause", remarks: "remarks", reason: "reason for delay",
 };
@@ -263,17 +284,23 @@ workOrdersRouter.patch("/:id", canWrite, async (req, res, next) => {
     const w = await load(req, req.params.id);
     const manager = canEditDetails(u);
     if (!canEditWorkNotes(u, { assigneeIds: ids(w) })) throw new HttpError(403, "Only the assigned technicians or a supervisor can edit this work order");
-    const b = z.object(manager ? { ...details, ...notes } : notes).partial().strict().parse(req.body) as Record<string, unknown>;
+    const b = z.object(manager ? { ...details, dateOpened: date, ...notes } : notes).partial().strict().parse(req.body) as Record<string, unknown>;
     await checkLinks(w.property, b.unitId as string | null | undefined, b.assetId as string | null | undefined);
     const data: Record<string, unknown> = {};
     const changed: string[] = [];
     for (const [k, v] of Object.entries(b)) {
-      const before = k === "targetDate" ? day(w.targetDate) : k === "estCost" ? (w.estCost == null ? null : Number(w.estCost)) : (w as unknown as Record<string, unknown>)[k];
+      const before = k === "targetDate" || k === "dateOpened" ? day(w[k]) : k === "estCost" ? (w.estCost == null ? null : Number(w.estCost)) : (w as unknown as Record<string, unknown>)[k];
       if (v === undefined || v === before) continue;
-      data[k] = k === "targetDate" ? new Date(v as string) : v;
+      data[k] = k === "targetDate" || k === "dateOpened" ? new Date(v as string) : v;
       changed.push(LABELS[k] ?? k);
     }
-    if (data.targetDate && (data.targetDate as Date) < w.dateOpened) throw new HttpError(400, "The target date is before the date opened");
+    if (data.dateOpened) {
+      // Measured from the day the work order was encoded, so a later correction gets the same allowance.
+      const dateErr = checkWoDate(day(data.dateOpened as Date), day(w.createdAt), maxBackdateDays(u));
+      if (dateErr) throw new HttpError(400, dateErr);
+    }
+    const openedAfter = (data.dateOpened as Date | undefined) ?? w.dateOpened;
+    if (((data.targetDate as Date | undefined) ?? w.targetDate) < openedAfter) throw new HttpError(400, "The target date is before the work order date");
     if (changed.length) {
       await prisma.$transaction(async (tx) => {
         await tx.workOrder.update({ where: { id: w.id }, data: { ...data, updatedById: u.id } });

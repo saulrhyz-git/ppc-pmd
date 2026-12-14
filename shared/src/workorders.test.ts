@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allowedMoves, legacyRowToWo, woToLegacyRow } from "./workorders.ts";
+import { allowedMoves, checkWoDate, legacyRowToWo, maxBackdateDays, woToLegacyRow } from "./workorders.ts";
 
 const sup = { id: "s", role: "Supervisor" as const };
 const tech = { id: "t", role: "Technician" as const };
@@ -29,4 +29,14 @@ test("old register rows convert to work orders and back", () => {
   assert.equal(back.date_closed, "2026-01-07");
   assert.equal(back.owner, "Eng. A");
   assert.equal(legacyRowToWo({ property: "Tower A", date_opened: "bad" }, "2026-02-01").dateOpened, "2026-02-01");
+});
+
+test("work order date: past allowed within the role's limit, future refused", () => {
+  assert.equal(checkWoDate("2026-12-05", "2026-12-14", 90), "");
+  assert.equal(checkWoDate("2026-12-14", "2026-12-14", 7), "");
+  assert.equal(checkWoDate("2026-12-15", "2026-12-14", 7), ""); // time-zone slack
+  assert.match(checkWoDate("2026-12-16", "2026-12-14", 7), /future/);
+  assert.match(checkWoDate("2026-12-01", "2026-12-14", 7), /at most 7 days/);
+  assert.equal(maxBackdateDays({ id: "a", role: "Supervisor" }), 90);
+  assert.equal(maxBackdateDays({ id: "a", role: "Technician" }), 7);
 });

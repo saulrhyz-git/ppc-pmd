@@ -82,7 +82,7 @@ async function seedWorkOrders(list: Record<string, string>[], asOf: string, dhId
         closedAt: f.closedAt ? at(f.closedAt) : null,
         holdReason: status === "On Hold" ? "Waiting for spare part from supplier" : "",
         actionTaken: status === "Completed" && !f.actionTaken ? "Replaced worn part and tested" : f.actionTaken,
-        createdById: dhId, updatedById: dhId,
+        createdById: dhId, updatedById: dhId, createdAt: at(f.dateOpened),
         assignees: { create: assignees.map((u) => ({ userId: u!.id, assignedById: sup?.id ?? dhId })) },
       },
     });

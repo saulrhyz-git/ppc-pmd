@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ACTIVITY_TYPES, TRADES, WO_NEEDS_NOTE, WO_PRIORITIES, WO_STATUS_NOTES, WO_STATUSES,
-  allowedMoves, canAssign, canEditDetails, canEditWorkNotes,
+  allowedMoves, canAssign, canEditDetails, canEditWorkNotes, maxBackdateDays,
   isWoManager, type SessionUser, type WoStatus, type WoUserRef, type WorkOrderDTO,
 } from "@pmd/shared";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -17,7 +17,14 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
 export const StatusPill = ({ s }: { s: string }) => <span className={"pill st-" + slug(s)}>{s}</span>;
 const PrioPill = ({ p }: { p: string }) => (p === "Urgent" || p === "High" ? <span className={"pill " + (p === "Urgent" ? "r" : "a")}>{p}</span> : <span className="mu">{p}</span>);
 const when = (s: string) => new Date(s).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-const today = () => new Date().toISOString().slice(0, 10);
+/** Today in the browser's own time zone (toISOString would give the UTC day, a day behind early in the morning here). */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => localDay(new Date());
+/** The work order date is earlier than the day it was keyed into the system. */
+// Before the date field existed the server filled in its own UTC day, which can be a day behind the local one,
+// so a work order counts as late only when its date is before both readings of the encoding day.
+const encodedLate = (w: WorkOrderDTO) => !w.imported && w.dateOpened < localDay(new Date(w.createdAt)) && w.dateOpened < w.createdAt.slice(0, 10);
+const LatePill = () => <span className="pill a" title="The work order date is earlier than the day it was encoded">Encoded late</span>;
 const addDays = (d: string, n: number) => new Date(new Date(d + "T00:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10);
 const canWrite = (u: SessionUser | null) => !!u && (u.tabs.wos ?? 0) >= 2;
 const isOpen = (s: WoStatus) => s !== "Closed" && s !== "Cancelled";
@@ -96,12 +103,19 @@ export function NewWorkOrderSheet({ prefill, buildings, onClose, onCreated }: { 
     property: prefill?.property || buildings[0] || "", title: prefill?.title || "", description: prefill?.description || "",
     activityType: "Reactive", trade: prefill?.trade || "", priority: prefill?.priority || "Medium", location: prefill?.location || "", asset: "",
     unitId: prefill?.unitId || "", assetId: prefill?.assetId || "",
-    tenant: prefill?.tenant || "", reportedBy: prefill?.reportedBy || "", targetDate: addDays(today(), 3), estCost: "", chargeable: false,
+    tenant: prefill?.tenant || "", reportedBy: prefill?.reportedBy || "", dateOpened: today(), targetDate: addDays(today(), 3), estCost: "", chargeable: false,
   });
+  const [done, setDone] = useState(false);
+  const [completedOn, setCompletedOn] = useState(today());
+  const [actionTaken, setActionTaken] = useState("");
   const [assignees, setAssignees] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const set = (k: keyof typeof f, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
   const manager = !!user && canAssign(user);
+  const maxBack = user ? maxBackdateDays(user) : 7;
+  // Moving the work order date keeps the target the same number of days after it.
+  const setOpened = (v: string) => setF((x) => ({ ...x, dateOpened: v, targetDate: v && x.targetDate && x.dateOpened ? addDays(x.targetDate, Math.round((Date.parse(v) - Date.parse(x.dateOpened)) / 864e5)) : x.targetDate }));
+  const late = !!f.dateOpened && f.dateOpened < today();
   const people = useQuery({ queryKey: ["wo-assignees", f.property], queryFn: () => api.get<WoUserRef[]>(`/work-orders/assignees?property=${encodeURIComponent(f.property)}`), enabled: manager && !!f.property });
   const firstProperty = useState(f.property)[0];
   useEffect(() => {
@@ -109,7 +123,7 @@ export function NewWorkOrderSheet({ prefill, buildings, onClose, onCreated }: { 
     if (f.property !== firstProperty) setF((x) => ({ ...x, unitId: "", assetId: "" }));
   }, [f.property, firstProperty]);
   const create = useMutation({
-    mutationFn: () => api.post<WorkOrderDTO>("/work-orders", { ...f, unitId: f.unitId || null, assetId: f.assetId || null, reportedBy: f.reportedBy || undefined, estCost: f.estCost === "" ? null : Number(f.estCost), assigneeIds: assignees, concernId: prefill?.concernId }),
+    mutationFn: () => api.post<WorkOrderDTO>("/work-orders", { ...f, unitId: f.unitId || null, assetId: f.assetId || null, reportedBy: f.reportedBy || undefined, estCost: f.estCost === "" ? null : Number(f.estCost), assigneeIds: assignees, concernId: prefill?.concernId, ...(done ? { completedOn, actionTaken } : {}) }),
     onSuccess: (w) => { refresh(w); onCreated?.(w); onClose(); },
     onError: (e) => setErr((e as Error).message),
   });
@@ -121,8 +135,9 @@ export function NewWorkOrderSheet({ prefill, buildings, onClose, onCreated }: { 
       <div className="ff"><span className="mu">Title *</span><input value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="e.g. Lift 2 door closes slowly" /></div>
       <div className="ff"><span className="mu">Description</span><textarea className="in" rows={3} value={f.description} onChange={(e) => set("description", e.target.value)} /></div>
       <div className="fgrid">
+        <div className="ff"><span className="mu">Work order date *</span><input type="date" value={f.dateOpened} min={addDays(today(), -maxBack)} max={today()} onChange={(e) => setOpened(e.target.value)} /></div>
+        <div className="ff"><span className="mu">Target date *</span><input type="date" value={f.targetDate} min={f.dateOpened} onChange={(e) => set("targetDate", e.target.value)} /></div>
         <div className="ff"><span className="mu">Priority</span><select value={f.priority} onChange={(e) => set("priority", e.target.value)}>{WO_PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></div>
-        <div className="ff"><span className="mu">Target date *</span><input type="date" value={f.targetDate} onChange={(e) => set("targetDate", e.target.value)} /></div>
         <div className="ff"><span className="mu">Trade</span><select value={f.trade} onChange={(e) => set("trade", e.target.value)}><option value="">–</option>{TRADES.map((t) => <option key={t}>{t}</option>)}</select></div>
         <div className="ff"><span className="mu">Activity type</span><select value={f.activityType} onChange={(e) => set("activityType", e.target.value)}>{ACTIVITY_TYPES.map((t) => <option key={t}>{t}</option>)}</select></div>
         <LinkFields property={f.property} unitId={f.unitId} assetId={f.assetId} onChange={(v) => setF((x) => ({ ...x, unitId: v.unitId, assetId: v.assetId, asset: v.assetText ?? x.asset, tenant: x.tenant || v.tenant || "" }))} />
@@ -138,8 +153,20 @@ export function NewWorkOrderSheet({ prefill, buildings, onClose, onCreated }: { 
         </div>
       )}
       {!manager && <p className="mu">A supervisor will assign this work order.</p>}
+      {late && <p className="mu">The work order date is before today, so this work order will be marked as encoded late. Today's date is kept as the encoding date.</p>}
+      {manager && (
+        <>
+          <label className="row chk"><input type="checkbox" checked={done} onChange={(e) => setDone(e.target.checked)} /> The work is already completed</label>
+          {done && (
+            <div className="fgrid">
+              <div className="ff"><span className="mu">Completed on *</span><input type="date" value={completedOn} min={f.dateOpened} max={today()} onChange={(e) => setCompletedOn(e.target.value)} /></div>
+              <div className="ff" style={{ gridColumn: "1 / -1" }}><span className="mu">Work done *</span><textarea className="in" rows={2} value={actionTaken} onChange={(e) => setActionTaken(e.target.value)} placeholder="What was done to fix it" /></div>
+            </div>
+          )}
+        </>
+      )}
       {err && <p className="err">{err}</p>}
-      <div className="row"><span className="spacer" /><button className="cta" disabled={create.isPending || f.title.trim().length < 3 || !f.property} onClick={() => create.mutate()}>{create.isPending ? "Saving…" : "Create work order"}</button></div>
+      <div className="row"><span className="spacer" /><button className="cta" disabled={create.isPending || f.title.trim().length < 3 || !f.property || !f.dateOpened || (done && (!completedOn || !actionTaken.trim()))} onClick={() => create.mutate()}>{create.isPending ? "Saving…" : "Create work order"}</button></div>
     </Sheet>
   );
 }
@@ -254,7 +281,7 @@ function WorkNotes({ w, onDone }: { w: WorkOrderDTO; onDone: (w: WorkOrderDTO) =
 }
 
 function DetailsEditor({ w, onDone, onCancel }: { w: WorkOrderDTO; onDone: (w: WorkOrderDTO) => void; onCancel: () => void }) {
-  const [f, setF] = useState({ title: w.title, description: w.description, priority: w.priority, targetDate: w.targetDate, trade: w.trade, activityType: w.activityType, asset: w.asset, location: w.location, tenant: w.tenant, unitId: w.unitId ?? "", assetId: w.assetId ?? "", reportedBy: w.reportedBy, estCost: w.estCost == null ? "" : String(w.estCost), chargeable: w.chargeable });
+  const [f, setF] = useState({ title: w.title, description: w.description, priority: w.priority, dateOpened: w.dateOpened, targetDate: w.targetDate, trade: w.trade, activityType: w.activityType, asset: w.asset, location: w.location, tenant: w.tenant, unitId: w.unitId ?? "", assetId: w.assetId ?? "", reportedBy: w.reportedBy, estCost: w.estCost == null ? "" : String(w.estCost), chargeable: w.chargeable });
   const [err, setErr] = useState("");
   const set = (k: keyof typeof f, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
   const save = useMutation({
@@ -267,8 +294,9 @@ function DetailsEditor({ w, onDone, onCancel }: { w: WorkOrderDTO; onDone: (w: W
       <div className="ff"><span className="mu">Title</span><input value={f.title} onChange={(e) => set("title", e.target.value)} /></div>
       <div className="ff"><span className="mu">Description</span><textarea className="in" rows={3} value={f.description} onChange={(e) => set("description", e.target.value)} /></div>
       <div className="fgrid">
+        <div className="ff"><span className="mu">Work order date</span><input type="date" value={f.dateOpened} max={localDay(new Date(w.createdAt))} onChange={(e) => set("dateOpened", e.target.value)} /></div>
+        <div className="ff"><span className="mu">Target date</span><input type="date" value={f.targetDate} min={f.dateOpened} onChange={(e) => set("targetDate", e.target.value)} /></div>
         <div className="ff"><span className="mu">Priority</span><select value={f.priority} onChange={(e) => set("priority", e.target.value)}>{WO_PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></div>
-        <div className="ff"><span className="mu">Target date</span><input type="date" value={f.targetDate} onChange={(e) => set("targetDate", e.target.value)} /></div>
         <div className="ff"><span className="mu">Trade</span><select value={f.trade} onChange={(e) => set("trade", e.target.value)}><option value="">–</option>{TRADES.map((t) => <option key={t}>{t}</option>)}</select></div>
         <div className="ff"><span className="mu">Activity type</span><select value={f.activityType} onChange={(e) => set("activityType", e.target.value)}>{ACTIVITY_TYPES.map((t) => <option key={t}>{t}</option>)}</select></div>
         <LinkFields property={w.property} unitId={f.unitId} assetId={f.assetId} onChange={(v) => setF((x) => ({ ...x, unitId: v.unitId, assetId: v.assetId, asset: v.assetText ?? x.asset }))} />
@@ -424,7 +452,8 @@ export function WorkOrderSheet({ id, onClose }: { id: string; onClose: () => voi
                 {user && canWrite(user) && canAssign(user) && isOpen(w.status) && <> · <AssigneesEditor w={w} onDone={refresh} /></>}
               </dd>
               {w.description && w.description !== w.title && <><dt>Description</dt><dd>{w.description}</dd></>}
-              <dt>Opened</dt><dd>{fmtDate(w.dateOpened)}{w.reportedBy ? ` · reported by ${w.reportedBy}` : ""}</dd>
+              <dt>Work order date</dt><dd>{fmtDate(w.dateOpened)}{w.reportedBy ? ` · reported by ${w.reportedBy}` : ""}{encodedLate(w) && <> <LatePill /></>}</dd>
+              <dt>{w.imported ? "Imported on" : "Encoded on"}</dt><dd>{fmtDate(w.createdAt)}, {new Date(w.createdAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}{w.createdByName ? ` · by ${w.createdByName}` : ""}</dd>
               <dt>Target</dt><dd>{fmtDate(w.targetDate)}{isOpen(w.status) && w.targetDate < today() ? <span className="pill r" style={{ marginLeft: 6 }}>Past target</span> : null}</dd>
               {w.startedAt && <><dt>Started</dt><dd>{when(w.startedAt)}</dd></>}
               {w.completedAt && <><dt>Completed</dt><dd>{when(w.completedAt)}</dd></>}
@@ -507,14 +536,14 @@ export default function WorkOrders() {
               ))}
             </div>
             <div className="wotable">
-            <Table head={["Ticket", "Building", "Title", "Priority", "Status", "Assigned to", "Target", "Opened"]}>
+            <Table head={["Ticket", "Building", "Title", "Priority", "Status", "Assigned to", "Target", "WO date"]}>
               {list.map((w) => (
                 <tr key={w.id} className="click" onClick={() => setSel(w.id)}>
                   <td>{w.ticket}</td><td>{w.property}</td><td className="wrap">{w.title}</td><td><PrioPill p={w.priority} /></td>
                   <td><StatusPill s={w.status} /></td>
                   <td className="wrap">{w.assignees.length ? w.assignees.map((a) => a.name).join(", ") : <span className="mu">–</span>}</td>
                   <td>{isOpen(w.status) && w.targetDate < t ? <span className="pill r">{fmtDate(w.targetDate)}</span> : fmtDate(w.targetDate)}</td>
-                  <td>{fmtDate(w.dateOpened)}</td>
+                  <td>{fmtDate(w.dateOpened)}{encodedLate(w) && <> <LatePill /></>}</td>
                 </tr>
               ))}
             </Table>
