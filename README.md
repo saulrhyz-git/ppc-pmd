@@ -38,11 +38,22 @@ All filtering is enforced on the server. Only the Department Head can open Setti
 kept for older work orders; the upgrade links them automatically where the text matches exactly one asset tag or
 name in the same building, and copies the old Asset register rows into equipment records). Equipment is kept in one place only: the old
 Asset register is gone, and an upgrade folds any register rows into Equipment (matched by tag, then by name in the
-same building; matches only get blanks filled). Paste a whole sheet with Equipment > Add many. Meter checks follow the
+same building; matches only get blanks filled). Meter checks follow the
 "Tenant Power Meter Monitoring" design: readings are never edited, only voided and re-entered; meter replacements and
 rollovers are logged as events so consumption stays right; a day is compared with the meter's median daily use over
 the last 30 days, or with the same weekday when the space has a weekly pattern (for example closed on Sundays).
 Limits are stored in the `meterThresholds` setting (defaults in `shared/src/meters.ts`).
+
+**Bulk upload.** Configuration > Bulk upload (also the "Add many" buttons) loads buildings, units & spaces,
+equipment and meters from an Excel .xlsx or CSV file, or rows pasted from a spreadsheet. Each sheet has an Excel
+template (with drop-downs and a "How to fill in" tab) and a "download current" export in the same columns. Rows
+name their links in words: an equipment row names its building, unit code and parent tag; a meter row names its
+building, unit code and equipment tag. Every row is checked first and shown as New / Update / No change / Error;
+nothing is written until Import, which writes the good rows in one transaction and skips the rest (download them,
+fix and upload again). Rows match existing records by building name, building + unit code, equipment tag or meter
+ID; a blank cell keeps the current value. Only the Department Head adds buildings or changes sections; the others
+need edit access to Configuration (meters: Meter Readings). Columns live in `shared/src/bulk.ts`, checks in
+`server/src/routes/bulk.ts`.
 
 **Tenant concerns.** When staff press *Receive*, the concern is copied to the Concern slips register. Responding fills
 in the response time; marking it Resolved or Closed fills the resolution and closing dates, so the concern KPIs

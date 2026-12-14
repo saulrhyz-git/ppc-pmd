@@ -1,7 +1,7 @@
 // Configuration: every master data catalog in one place. Buildings, units and spaces, equipment and
 // meters are linked records. The registers and logs behind the dashboards are on their own screen (Registers.tsx).
 import { useMemo, useState } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { MeterDTO } from "@pmd/shared";
 import { api } from "../api";
@@ -11,13 +11,16 @@ import { ErrorBox, Table } from "../ui";
 import { fmtDate } from "./common";
 import { AssetSheet, Buildings, Equipment, UnitSheet, Units, useBuildings } from "./Assets";
 import { MeterEditor, MeterSheet, useCanManage } from "./Meters";
+import BulkUpload, { canUpload } from "./BulkUpload";
+import { BULK_ORDER, isBulkEntity } from "@pmd/shared";
 
-type Section = "buildings" | "units" | "equipment" | "meters";
+type Section = "buildings" | "units" | "equipment" | "meters" | "upload";
 const CATALOGS: [Section, string, string][] = [
   ["buildings", "Buildings", "Name, kind, section, address"],
   ["units", "Units & spaces", "Condo units, leased spaces, common areas"],
   ["equipment", "Equipment", "Tagged assets and their history"],
   ["meters", "Meters", "Power and water meters read daily"],
+  ["upload", "Bulk upload", "Load records from Excel or CSV"],
 ];
 const isSection = (s: string | null): s is Section =>
   !!s && CATALOGS.some(([k]) => k === s);
@@ -26,9 +29,10 @@ export default function Configuration() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const access = (k: "ast" | "mtr") => (user?.tabs[k] ?? 0) >= 1;
-  const allowed = (s: Section) => (s === "meters" ? access("mtr") : access("ast"));
+  const allowed = (s: Section) => (s === "upload" ? BULK_ORDER.some((e) => canUpload(user, e)) : s === "meters" ? access("mtr") : access("ast"));
   const unitId = params.get("unit"), assetId = params.get("asset"), meterId = params.get("meter");
   const s = params.get("s");
+  const sheet = params.get("sheet");
   // Old links to a register (?s=reg-b) now open the Registers & logs screen.
   if (s?.startsWith("reg-") && s !== "reg-ar") return <Navigate to={`/registers?ds=${encodeURIComponent(s.slice(4))}`} replace />;
   const asked = s === "reg-ar" ? "equipment" : s; // old asset register link
@@ -44,7 +48,11 @@ export default function Configuration() {
       <aside className="cfgnav" aria-label="Catalogs">
         <h2>Configuration</h2>
         {(access("ast") || access("mtr")) && <div className="nl">Property structure</div>}
-        {CATALOGS.filter(([k]) => allowed(k)).map(([k, label, hint]) => (
+        {CATALOGS.filter(([k]) => k !== "upload" && allowed(k)).map(([k, label, hint]) => (
+          <button key={k} className={section === k ? "on" : ""} onClick={() => go(k)}><b>{label}</b><small>{hint}</small></button>
+        ))}
+        {allowed("upload") && <div className="nl">Tools</div>}
+        {CATALOGS.filter(([k]) => k === "upload" && allowed(k)).map(([k, label, hint]) => (
           <button key={k} className={section === k ? "on" : ""} onClick={() => go(k)}><b>{label}</b><small>{hint}</small></button>
         ))}
       </aside>
@@ -53,6 +61,7 @@ export default function Configuration() {
         {section === "units" && <Units onOpen={(id) => keep({ unit: id })} />}
         {section === "equipment" && <Equipment onOpen={(id) => keep({ asset: id })} />}
         {section === "meters" && <MeterCatalog onOpen={(id) => keep({ meter: id })} />}
+        {section === "upload" && <BulkUpload key={sheet ?? ""} initial={sheet && isBulkEntity(sheet) ? sheet : null} />}
       </section>
       {unitId && <UnitSheet id={unitId} onClose={close} onOpenAsset={(id) => keep({ asset: id })} />}
       {assetId && <AssetSheet id={assetId} onClose={close} onOpenAsset={(id) => keep({ asset: id })} />}
@@ -66,6 +75,7 @@ function MeterCatalog({ onOpen }: { onOpen: (id: string) => void }) {
   const buildings = useBuildings();
   const list = buildings.data ?? [];
   const canManage = useCanManage();
+  const nav = useNavigate();
   const [search, setSearch] = useState("");
   const [cls, setCls] = useState("All");
   const [adding, setAdding] = useState(false);
@@ -97,6 +107,7 @@ function MeterCatalog({ onOpen }: { onOpen: (id: string) => void }) {
               </select>
             )}
             <button className="cta sm" onClick={() => setAdding(true)}>+ Meter{!current && list.length > 1 ? " here" : ""}</button>
+            <button className="cta sm sec" onClick={() => nav("/configuration?s=upload&sheet=meters")}>Add many</button>
           </>
         )}
       </div>

@@ -11,10 +11,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "@pmd/shared": "*",
     "@tanstack/react-query": "^5.62.0",
+    "fflate": "^0.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-router-dom": "^7.1.0",
     "recharts": "^2.15.0"
   },

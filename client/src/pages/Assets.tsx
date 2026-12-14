@@ -1,7 +1,7 @@
 // Buildings, units/spaces and equipment as linked records, with their work orders.
 // These catalogs are shown on the Configuration screen.
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ASSET_CATEGORIES, ASSET_STATUSES, BUILDING_KINDS, TRADES, UNIT_KINDS, UNIT_OCCUPANCY, UNIT_STATUSES, isMeterManager,
@@ -53,6 +53,7 @@ export function Buildings() {
   const { user } = useAuth();
   const canEdit = useCanEdit();
   const isDH = user?.role === "Department Head";
+  const nav = useNavigate();
   const [edit, setEdit] = useState<BuildingDTO | "new" | null>(null);
   const [search, setSearch] = useState("");
   const [show, setShow] = useState<"active" | "archived" | "all">("active");
@@ -75,6 +76,7 @@ export function Buildings() {
           <button className={show === "all" ? "on" : ""} onClick={() => setShow("all")}>All</button>
         </div>
         {isDH && <button className="cta sm" onClick={() => setEdit("new")}>+ Building</button>}
+        {isDH && <button className="cta sm sec" onClick={() => nav("/configuration?s=upload&sheet=buildings")}>Add many</button>}
       </div>
       <p className="mu">{isDH ? "Add a building here, or open one to edit, rename or archive it. A rename or archive needs a reason and is kept in the building's history. " : "The Department Head adds, renames and archives buildings. "}Archived buildings keep all their records but drop out of dashboards, pickers and imports.</p>
       {q.isLoading ? <p className="mu">Loading…</p> : !rows.length ? <p className="mu">{q.data?.length ? (show === "archived" ? "No archived buildings." : "No building matches.") : "No buildings yet."}</p> : (
@@ -230,7 +232,8 @@ export function Units({ onOpen }: { onOpen: (id: string) => void }) {
   const { list, building } = useBuildingChoice();
   const canEdit = useCanEdit();
   const [search, setSearch] = useState("");
-  const [adding, setAdding] = useState<"one" | "many" | null>(null);
+  const [adding, setAdding] = useState<"one" | null>(null);
+  const nav = useNavigate();
   const qs = building === "All" ? "" : `?property=${encodeURIComponent(building)}`;
   const q = useQuery({ queryKey: ["units", qs], queryFn: () => api.get<UnitDTO[]>(`/assets/units${qs}`) });
   const rows = useMemo(() => {
@@ -243,9 +246,9 @@ export function Units({ onOpen }: { onOpen: (id: string) => void }) {
     <div className="card">
       <div className="row">
         <input className="in" style={{ flex: 1 }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search unit, floor, owner or tenant" />
-        {canEdit && list.length > 0 && <><button className="cta sm" onClick={() => setAdding("one")}>+ Unit</button><button className="cta sm sec" onClick={() => setAdding("many")}>Add many</button></>}
+        {canEdit && list.length > 0 && <><button className="cta sm" onClick={() => setAdding("one")}>+ Unit</button><button className="cta sm sec" onClick={() => nav("/configuration?s=upload&sheet=units")}>Add many</button></>}
       </div>
-      {q.isLoading ? <p className="mu">Loading…</p> : !rows.length ? <p className="mu">{q.data?.length ? "No unit matches." : "No units or spaces recorded yet. Add them one by one, or paste a list with Add many."}</p> : (
+      {q.isLoading ? <p className="mu">Loading…</p> : !rows.length ? <p className="mu">{q.data?.length ? "No unit matches." : "No units or spaces recorded yet. Add them one by one, or load a spreadsheet with Add many."}</p> : (
         <Table head={[...(many ? ["Building"] : []), "Unit", "Floor", "Kind", "Occupancy", "Owner", "Tenant", "Meters", "Open WOs"]}>
           {rows.map((u) => (
             <tr key={u.id} className="click" onClick={() => onOpen(u.id)} style={u.status === "Inactive" ? { opacity: 0.55 } : undefined}>
@@ -259,7 +262,6 @@ export function Units({ onOpen }: { onOpen: (id: string) => void }) {
       )}
       {!!rows.length && <p className="mu">{rows.length} unit{rows.length === 1 ? "" : "s"}.</p>}
       {adding === "one" && <UnitEditor onClose={() => setAdding(null)} onSaved={onOpen} />}
-      {adding === "many" && <UnitImport onClose={() => setAdding(null)} />}
     </div>
   );
 }
@@ -300,48 +302,6 @@ function UnitEditor({ unit, onClose, onSaved }: { unit?: UnitDTO; onClose: () =>
       <div className="ff"><span className="mu">Notes</span><textarea className="in" rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></div>
       {err && <p className="err">{err}</p>}
       <div className="row"><span className="spacer" /><button className="cta" disabled={save.isPending || !f.code.trim() || !propertyId} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save"}</button></div>
-    </Sheet>
-  );
-}
-
-/** Paste rows from a spreadsheet: code, floor, kind, occupancy, owner, tenant, area. */
-function UnitImport({ onClose }: { onClose: () => void }) {
-  const { list, current } = useBuildingChoice();
-  const refresh = useRefresh();
-  const [propertyId, setPropertyId] = useState(current?.id ?? list[0]?.id ?? "");
-  const [text, setText] = useState("");
-  const [msg, setMsg] = useState(""), [err, setErr] = useState("");
-  const bKind = list.find((b) => b.id === propertyId)?.kind;
-  const parsed = useMemo(() => {
-    const kinds = new Map(UNIT_KINDS.map((k) => [k.toLowerCase(), k]));
-    const occ = new Map(UNIT_OCCUPANCY.map((k) => [k.toLowerCase(), k]));
-    const rows: Record<string, unknown>[] = [];
-    const bad: string[] = [];
-    text.split(/\r?\n/).forEach((line, i) => {
-      if (!line.trim()) return;
-      const c = line.split(line.includes("\t") ? "\t" : ",").map((x) => x.trim());
-      if (i === 0 && /^unit|^code/i.test(c[0])) return; // header row
-      const kind = kinds.get((c[2] || "").toLowerCase()) ?? (bKind === "Condominium" ? "Condominium unit" : "Commercial space");
-      const area = c[6] ? Number(c[6].replace(/,/g, "")) : null;
-      if (!c[0] || (area != null && !isFinite(area))) { bad.push(`Line ${i + 1}`); return; }
-      rows.push({ code: c[0], floor: c[1] || "", kind, occupancy: occ.get((c[3] || "").toLowerCase()) ?? (c[5] ? "Leased" : c[4] ? "Owner-occupied" : "Vacant"), ownerName: c[4] || "", tenantName: c[5] || "", areaSqm: area });
-    });
-    return { rows, bad };
-  }, [text, bKind]);
-  const save = useMutation({
-    mutationFn: () => api.post<{ created: number; updated: number }>("/assets/units/import", { propertyId, rows: parsed.rows }),
-    onSuccess: (r) => { refresh(); setMsg(`Added ${r.created} and updated ${r.updated} unit${r.created + r.updated === 1 ? "" : "s"}.`); setText(""); },
-    onError: (e) => setErr((e as Error).message),
-  });
-  return (
-    <Sheet title="Add many units" onClose={onClose}>
-      {list.length > 1 && <div className="ff"><span className="mu">Building</span><BuildingSelect buildings={list} value={propertyId} onChange={setPropertyId} /></div>}
-      <p className="mu">Paste from a spreadsheet, one unit per line, in this column order: <b>unit code, floor, kind, occupancy, owner, tenant, area m²</b>. Only the code is required. Units that already exist (same code) are updated.</p>
-      <textarea rows={10} value={text} onChange={(e) => { setText(e.target.value); setMsg(""); setErr(""); }} placeholder={"12-01, 12, Condominium unit, Owner-occupied, J. Santos, , 54.5\n12-02, 12, Condominium unit, Leased, A. Reyes, B. Cruz, 48"} />
-      <p className="mu">{parsed.rows.length} unit{parsed.rows.length === 1 ? "" : "s"} ready{parsed.bad.length ? ` · skipped: ${parsed.bad.join(", ")}` : ""}.</p>
-      {msg && <p className="okmsg">{msg}</p>}
-      {err && <p className="err">{err}</p>}
-      <div className="row"><span className="spacer" /><button className="cta" disabled={save.isPending || !parsed.rows.length || !propertyId} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save units"}</button></div>
     </Sheet>
   );
 }
@@ -402,7 +362,8 @@ export function Equipment({ onOpen }: { onOpen: (id: string) => void }) {
   const canEdit = useCanEdit();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("Active");
-  const [adding, setAdding] = useState<"one" | "many" | null>(null);
+  const [adding, setAdding] = useState<"one" | null>(null);
+  const nav = useNavigate();
   const qs = building === "All" ? "" : `?property=${encodeURIComponent(building)}`;
   const q = useQuery({ queryKey: ["assets", qs], queryFn: () => api.get<AssetDTO[]>(`/assets/items${qs}`) });
   const rows = useMemo(() => {
@@ -419,10 +380,10 @@ export function Equipment({ onOpen }: { onOpen: (id: string) => void }) {
         <select className="in" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="Active">Not retired</option>{ASSET_STATUSES.map((s) => <option key={s}>{s}</option>)}<option>All</option>
         </select>
-        {canEdit && list.length > 0 && <><button className="cta sm" onClick={() => setAdding("one")}>+ Equipment</button><button className="cta sm sec" onClick={() => setAdding("many")}>Add many</button></>}
+        {canEdit && list.length > 0 && <><button className="cta sm" onClick={() => setAdding("one")}>+ Equipment</button><button className="cta sm sec" onClick={() => nav("/configuration?s=upload&sheet=equipment")}>Add many</button></>}
       </div>
       <p className="mu">This is the one equipment list (it replaces the old Asset register). Work orders, meters, breakdowns and PM tasks pick equipment from here.</p>
-      {q.isLoading ? <p className="mu">Loading…</p> : !rows.length ? <p className="mu">{q.data?.length ? "Nothing matches." : "No equipment recorded yet. Add items one by one, or paste a list with Add many."}</p> : (
+      {q.isLoading ? <p className="mu">Loading…</p> : !rows.length ? <p className="mu">{q.data?.length ? "Nothing matches." : "No equipment recorded yet. Add items one by one, or load a spreadsheet with Add many."}</p> : (
         <Table head={[...(many ? ["Building"] : []), "Tag", "Name", "Category", "Unit / location", "Status", "Open WOs"]}>
           {rows.map((a) => (
             <tr key={a.id} className="click" onClick={() => onOpen(a.id)}>
@@ -438,51 +399,7 @@ export function Equipment({ onOpen }: { onOpen: (id: string) => void }) {
       )}
       {!!rows.length && <p className="mu">{rows.length} item{rows.length === 1 ? "" : "s"}.</p>}
       {adding === "one" && <AssetEditor onClose={() => setAdding(null)} onSaved={onOpen} />}
-      {adding === "many" && <AssetImport onClose={() => setAdding(null)} />}
     </div>
-  );
-}
-
-/** Paste rows from a spreadsheet (same columns as the old Asset register): tag, name, category, location, critical, status. */
-function AssetImport({ onClose }: { onClose: () => void }) {
-  const { list, current } = useBuildingChoice();
-  const refresh = useRefresh();
-  const [propertyId, setPropertyId] = useState(current?.id ?? list[0]?.id ?? "");
-  const [text, setText] = useState("");
-  const [msg, setMsg] = useState(""), [err, setErr] = useState("");
-  const parsed = useMemo(() => {
-    const cats = new Map(ASSET_CATEGORIES.map((k) => [k.toLowerCase(), k as string]));
-    const sts = new Map(ASSET_STATUSES.map((k) => [k.toLowerCase(), k]));
-    const rows: Record<string, unknown>[] = [];
-    const bad: string[] = [];
-    text.split(/\r?\n/).forEach((line, i) => {
-      if (!line.trim()) return;
-      const c = line.split(line.includes("\t") ? "\t" : ",").map((x) => x.trim());
-      if (i === 0 && /tag/i.test(c[0]) && /name|asset/i.test(c[1] || "")) return; // header row
-      if (!c[0] || (c[1] || "").length < 2) { bad.push(`Line ${i + 1}`); return; }
-      rows.push({
-        tag: c[0], name: c[1], category: cats.get((c[2] || "").toLowerCase()) ?? (c[2] || ""), location: c[3] || "",
-        critical: /^y/i.test(c[4] || ""), status: sts.get((c[5] || "").toLowerCase()) ?? "In service",
-        make: c[6] || "", model: c[7] || "", serial: c[8] || "",
-      });
-    });
-    return { rows, bad };
-  }, [text]);
-  const save = useMutation({
-    mutationFn: () => api.post<{ created: number; updated: number }>("/assets/items/import", { propertyId, rows: parsed.rows }),
-    onSuccess: (r) => { refresh(); setMsg(`Added ${r.created} and updated ${r.updated} item${r.created + r.updated === 1 ? "" : "s"}.`); setText(""); },
-    onError: (e) => setErr((e as Error).message),
-  });
-  return (
-    <Sheet title="Add many equipment" onClose={onClose}>
-      {list.length > 1 && <div className="ff"><span className="mu">Building</span><BuildingSelect buildings={list} value={propertyId} onChange={setPropertyId} /></div>}
-      <p className="mu">Paste from a spreadsheet, one item per line, in this column order: <b>tag, name, category, location, critical (Yes/No), status, make, model, serial</b>. Tag and name are required. Items that already exist (same tag) are updated, so you can paste the same sheet again after changes.</p>
-      <textarea rows={10} value={text} onChange={(e) => { setText(e.target.value); setMsg(""); setErr(""); }} placeholder={"I3-CH-01, Chiller 1, Chiller, Roof deck, Yes, In service\nI3-FP-01, Fire pump, Fire protection, Pump room, Yes"} />
-      <p className="mu">{parsed.rows.length} item{parsed.rows.length === 1 ? "" : "s"} ready{parsed.bad.length ? ` · skipped (needs tag and name): ${parsed.bad.join(", ")}` : ""}.</p>
-      {msg && <p className="okmsg">{msg}</p>}
-      {err && <p className="err">{err}</p>}
-      <div className="row"><span className="spacer" /><button className="cta" disabled={save.isPending || !parsed.rows.length || !propertyId} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save equipment"}</button></div>
-    </Sheet>
   );
 }
 

@@ -158,3 +158,7 @@ input.linked { font-weight: 600; }
 nav .ng+.ng{border-top:1px solid #2a3d6b;margin-top:4px}nav .ng .nl{padding:12px 16px 4px}nav .ng button{padding:10px 16px}
 .ph-grp{border-bottom:1px solid var(--ln);padding:10px 0 2px}.ph-grp .ph-grid{border-bottom:0;padding:6px 0 10px}
 .ph-gl{color:var(--mu);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:0 2px}
+/* bulk upload */
+.bulkdrop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:2px dashed var(--ln);border-radius:12px;padding:14px;margin:10px 0 4px;background:var(--bg)}
+.pill.bk-g{background:var(--g)}.pill.bk-a{background:#2e90fa}.pill.bk-n{background:var(--ln);color:var(--tx)}.pill.bk-r{background:var(--r)}
+.tabs button:disabled{opacity:.45;cursor:not-allowed}
