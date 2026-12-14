@@ -8,7 +8,7 @@ import { InstallBanner, InstallButton, usePhone } from "./pwa";
 export const TAB_PATH: Record<TabKey, string> = {
   brief: "/", ov: "/overview", wos: "/work-orders", wo: "/concerns", as: "/breakdowns", bud: "/financial", pjm: "/projects",
   pm: "/preventive", per: "/permits", ct: "/contracts", sf: "/safety", data: "/registers", set: "/settings",
-  prt: "/portal-access",
+  prt: "/portal-access", bak: "/backups",
   ast: "/configuration", mtr: "/meters",
 };
 
@@ -28,6 +28,7 @@ const ICON: Partial<Record<TabKey, string>> = {
   mtr: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M8 5.5 7 4M16 5.5 17 4"/>',
   data: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
   prt: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/>',
+  bak: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>',
   ast: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
 };
 
@@ -101,7 +102,7 @@ export default function Layout() {
 function useScreens() {
   const { user } = useAuth();
   if (!user) return [];
-  const has = (k: TabKey) => (user.tabs[k] ?? 0) >= 1;
+  const has = (k: TabKey) => (user.tabs[k] ?? 0) >= 1 && (k !== "bak" || user.role === "Department Head");
   // Configuration ("ast") holds the catalogs; registers and logs ("data") have their own screen.
   return TABS.filter(([k]) => has(k));
 }
@@ -160,7 +161,7 @@ function DesktopLayout() {
 const TAB_BAR_ORDER: TabKey[] = ["wos", "brief", "wo", "mtr", "ov", "ast", "data", "as", "pm"];
 const SHORT: Partial<Record<TabKey, string>> = {
   brief: "Focus", ov: "Overview", wos: "Work", wo: "Concerns", as: "Breakdowns", mtr: "Meters", ast: "Setup", data: "Registers",
-  bud: "Financial", pjm: "Projects", pm: "PM", per: "Permits", ct: "Contracts", sf: "Safety", set: "Settings", prt: "Portal",
+  bud: "Financial", pjm: "Projects", pm: "PM", per: "Permits", ct: "Contracts", sf: "Safety", set: "Settings", prt: "Portal", bak: "Backups",
 };
 
 function NavIcon({ k }: { k: TabKey }) {

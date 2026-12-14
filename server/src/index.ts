@@ -20,6 +20,8 @@ import { prisma } from "./db.ts";
 import { PORTAL_PATH } from "@pmd/shared";
 import { portalRouter } from "./portal/routes.ts";
 import { portalAdminRouter } from "./portal/admin.ts";
+import { backupsRouter } from "./backup/routes.ts";
+import { currentJob, initBackups, isRestoring, lastResult } from "./backup/engine.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === "production";
@@ -32,6 +34,11 @@ if (!secret || secret.length < 32) {
 const app = express();
 app.set("trust proxy", process.env.TRUST_PROXY === "1" ? 1 : false);
 app.use(helmet({ contentSecurityPolicy: { directives: { "img-src": ["'self'", "data:", "blob:"] } } }));
+// While a restore replaces the database, every API call except the restore's own progress check is turned away.
+app.use("/api", (req, res, next) => {
+  if (!isRestoring() || req.path === "/health" || req.path === "/backups/status") return next();
+  res.status(503).setHeader("Retry-After", "30").json({ error: "The system is being restored from a backup. Try again in a few minutes." });
+});
 // The public owner / tenant portal has its own sign-in, cookie, body limits and rate limits, and is mounted
 // before the staff session so staff cookies and staff routes are never involved in portal requests.
 app.use("/api/portal", portalRouter);
@@ -48,6 +55,11 @@ app.use(
     cookie: { httpOnly: true, sameSite: "lax", secure: process.env.COOKIE_SECURE === "1", maxAge: 8 * 60 * 60 * 1000 },
   }),
 );
+// Restore progress. Answered before the user is loaded, because user tables are locked during a restore.
+app.get("/api/backups/status", (req, res) => {
+  if (!req.session.userId) return res.status(401).json({ error: "Please sign in" });
+  res.setHeader("Cache-Control", "no-store").json({ busy: currentJob(), last: lastResult() });
+});
 app.use(loadUser);
 // Large bodies (CSV imports, bulk uploads) only for signed-in staff; anyone else gets a small limit.
 const jsonSmall = express.json({ limit: "100kb" }), jsonLarge = express.json({ limit: "12mb" });
@@ -61,6 +73,7 @@ app.use("/api/assets", assetsRouter);
 app.use("/api/meters", metersRouter);
 app.use("/api/bulk", bulkRouter);
 app.use("/api/portal-admin", requireAuth, portalAdminRouter);
+app.use("/api/backups", requireAuth, backupsRouter);
 app.use("/api", adminRouter);
 app.use("/api", requireAuth, dataRouter);
 app.use("/api", (_req, _res, next) => next(new HttpError(404, "Not found")));
@@ -102,6 +115,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "Something went wrong" });
 });
 
+await initBackups();
 app.listen(PORT, () => console.log(`PMD server listening on http://localhost:${PORT}`));
 
 // The seeded demo accounts (…@example.com) share one well-known password. Warn loudly if any can still sign in on a live server.

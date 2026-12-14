@@ -4,5 +4,6 @@ dist/
 .env.*
 !.env.example
 server/uploads/
+server/backups/
 *.log
 .DS_Store
