@@ -181,6 +181,11 @@ proxy_set_header X-Forwarded-Proto $scheme;
 client_max_body_size 25m;
 ```
 
+**Two-step sign-in for staff.** In Settings > Users & access, the Department Head can tick "Require two-step sign-in"
+for any user. That user is signed out, and at their next sign-in they add the account to an authenticator app
+(Google Authenticator, Microsoft Authenticator, Authy) and get ten one-time recovery codes. "Reset authenticator"
+handles a lost or new phone. Unticking the box turns it off for that user.
+
 **Security checklist for the live server.**
 - Disable or delete the demo accounts (`…@example.com`); their password is public. The server log warns while any is active.
 - `SESSION_SECRET` and `PORTAL_SECRET`: different random values (`openssl rand -hex 32`), never committed. `.env` readable only by the app user (`chmod 600 .env`).

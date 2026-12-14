@@ -17,7 +17,7 @@ function Fold({ title, children, open: o = false }: { title: string; children: R
   );
 }
 
-type Draft = Omit<AdminUser, "id" | "lastLoginAt"> & { id?: string; password?: string };
+type Draft = Omit<AdminUser, "id" | "lastLoginAt" | "mfaEnabled"> & { id?: string; password?: string; mfaEnabled?: boolean };
 
 /** Screens with an edit level. Before, only Data offered it, so saving a user could quietly drop edit access to the others. */
 const EDITABLE_TABS: readonly TabKey[] = ["wos", "ast", "mtr", "prt", "data"];
@@ -30,7 +30,7 @@ function UserForm({ u, onClose }: { u: Draft; onClose: () => void }) {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setF((x) => ({ ...x, [k]: v }));
   const m = useMutation({
     mutationFn: () => {
-      const body = { email: f.email, name: f.name, role: f.role, section: f.role === "Supervisor" ? f.section : null, properties: f.properties, canApprove: f.canApprove, active: f.active, tabs: f.tabs, password: f.password || undefined };
+      const body = { email: f.email, name: f.name, role: f.role, section: f.role === "Supervisor" ? f.section : null, properties: f.properties, canApprove: f.canApprove, active: f.active, tabs: f.tabs, password: f.password || undefined, mfaRequired: f.mfaRequired };
       return f.id ? api.put(`/users/${f.id}`, body) : api.post("/users", body);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); onClose(); },
@@ -42,6 +42,12 @@ function UserForm({ u, onClose }: { u: Draft; onClose: () => void }) {
     mutationFn: () => api.del(`/users/${f.id}`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); onClose(); },
     onError: (e) => setDelErr((e as Error).message),
+  });
+  const [mfaMsg, setMfaMsg] = useState("");
+  const resetMfa = useMutation({
+    mutationFn: () => api.post<AdminUser>(`/users/${f.id}/reset-mfa`),
+    onSuccess: () => { set("mfaEnabled", false); setMfaMsg(`Authenticator removed and ${u.name} signed out. They set it up again at their next sign-in.`); qc.invalidateQueries({ queryKey: ["users"] }); },
+    onError: (e) => setMfaMsg((e as Error).message),
   });
   const needsProps = f.role === "Admin/Engineer" || f.role === "Technician" || f.role === "Tenant";
   return (
@@ -79,6 +85,18 @@ function UserForm({ u, onClose }: { u: Draft; onClose: () => void }) {
         </>
       )}
       <label className="row" style={{ margin: "8px 0" }}><input type="checkbox" checked={f.active} onChange={(e) => set("active", e.target.checked)} /> Active (can sign in)</label>
+      <div className="ff">
+        <label className="row"><input type="checkbox" checked={f.mfaRequired} onChange={(e) => set("mfaRequired", e.target.checked)} /> Require two-step sign-in (code from a phone app)</label>
+        <span className="mu">
+          {!f.mfaRequired ? (u.mfaRequired ? "Saving turns two-step sign-in off and removes their authenticator." : "Signs in with email and password only.")
+            : !u.mfaRequired ? (f.id === me?.id ? "You set up the authenticator at your next sign-in." : "Saving signs them out. At their next sign-in they set up an authenticator app before going on.")
+            : f.mfaEnabled ? "On. They enter a code from their authenticator app at each sign-in." : "Required, waiting for them to set it up at their next sign-in."}
+        </span>
+        {f.id && u.mfaRequired && f.mfaEnabled && (
+          <div className="row" style={{ marginTop: 6 }}><button type="button" className="pill" disabled={resetMfa.isPending} onClick={() => resetMfa.mutate()}>Reset authenticator (lost or new phone)</button></div>
+        )}
+        {mfaMsg && <p className="mu">{mfaMsg}</p>}
+      </div>
       <label className="ff"><span className="mu">{f.id ? "Reset password (leave blank to keep)" : "Starting password (at least 8 characters)"}</span><input type="password" autoComplete="new-password" value={f.password ?? ""} onChange={(e) => set("password", e.target.value)} /></label>
       <button className="cta" disabled={m.isPending} onClick={() => m.mutate()}>{m.isPending ? "Saving…" : "Save"}</button>
       {err && <p className="err">{err}</p>}
@@ -97,12 +115,12 @@ function Users() {
   const [edit, setEdit] = useState<Draft | null>(null);
   return (
     <>
-      <div className="row"><span className="spacer" /><button className="cta sm" onClick={() => setEdit({ email: "", name: "", role: "Admin/Engineer", section: null, properties: [], canApprove: false, active: true, tabs: defaultTabs("Admin/Engineer") })}>+ Add user</button></div>
-      <Table head={["Name", "Email", "Role", "Scope", "Approve", "Active", "Last sign-in"]}>
+      <div className="row"><span className="spacer" /><button className="cta sm" onClick={() => setEdit({ email: "", name: "", role: "Admin/Engineer", section: null, properties: [], canApprove: false, active: true, mfaRequired: false, tabs: defaultTabs("Admin/Engineer") })}>+ Add user</button></div>
+      <Table head={["Name", "Email", "Role", "Scope", "Approve", "Active", "Two-step", "Last sign-in"]}>
         {(q.data ?? []).map((u) => (
           <tr key={u.id} className="click" onClick={() => setEdit({ ...u })}>
             <td><b>{u.name}</b></td><td>{u.email}</td><td>{u.role}</td><td>{u.role === "Supervisor" ? u.section || "–" : u.properties.length ? u.properties.join(", ") : u.role === "General Manager" || u.role === "Department Head" ? "All buildings" : "–"}</td>
-            <td>{u.canApprove ? "Yes" : "No"}</td><td>{u.active ? "Yes" : <span className="err">No</span>}</td><td>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString("en-GB") : "Never"}</td>
+            <td>{u.canApprove ? "Yes" : "No"}</td><td>{u.active ? "Yes" : <span className="err">No</span>}</td><td>{!u.mfaRequired ? "–" : u.mfaEnabled ? "On" : "Not set up yet"}</td><td>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString("en-GB") : "Never"}</td>
           </tr>
         ))}
       </Table>

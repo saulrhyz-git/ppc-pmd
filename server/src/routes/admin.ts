@@ -33,12 +33,17 @@ const userBody = z.object({
   active: z.boolean().default(true),
   tabs: tabsSchema,
   password: z.string().min(8, "Password must be at least 8 characters").optional(),
+  mfaRequired: z.boolean().optional(),
 });
 
 /** Deleted users keep their row (so work orders, readings and history still show who did what) under this email domain. */
 const DELETED_DOMAIN = "@deleted.invalid";
 
-const publicUser = (u: Parameters<typeof toSessionUser>[0] & { active: boolean; lastLoginAt: Date | null }) => ({ ...toSessionUser(u), active: u.active, lastLoginAt: u.lastLoginAt });
+const publicUser = (u: Parameters<typeof toSessionUser>[0] & { active: boolean; lastLoginAt: Date | null; mfaRequired: boolean; mfaEnabled: boolean }) =>
+  ({ ...toSessionUser(u), active: u.active, lastLoginAt: u.lastLoginAt, mfaRequired: u.mfaRequired, mfaEnabled: u.mfaEnabled });
+/** Turning the requirement off also removes the user's authenticator, so "required" and "on" never disagree. */
+const MFA_OFF = { mfaEnabled: false, mfaSecret: null, mfaLastStep: null, recoveryCodes: [] };
+const endSessions = (userId: string) => prisma.$executeRawUnsafe(`DELETE FROM "session" WHERE sess->>'userId' = $1`, userId).catch(() => undefined);
 
 adminRouter.get("/users", DH, async (_req, res, next) => {
   try {
@@ -54,8 +59,8 @@ adminRouter.post("/users", DH, async (req, res, next) => {
     const b = userBody.parse(req.body);
     if (!b.password) throw new HttpError(400, "Set a starting password");
     if (await prisma.user.findUnique({ where: { email: b.email } })) throw new HttpError(409, "A user with that email already exists");
-    const u = await prisma.user.create({ data: { email: b.email, name: b.name, role: b.role, section: b.section ?? null, properties: b.properties, canApprove: b.canApprove, active: b.active, tabs: b.tabs ?? defaultTabs(b.role as Role), passwordHash: await bcrypt.hash(b.password, 12) } });
-    await audit(req.user!, "user.create", { id: u.id, email: u.email, role: u.role });
+    const u = await prisma.user.create({ data: { email: b.email, name: b.name, role: b.role, section: b.section ?? null, properties: b.properties, canApprove: b.canApprove, active: b.active, tabs: b.tabs ?? defaultTabs(b.role as Role), mfaRequired: b.mfaRequired ?? false, passwordHash: await bcrypt.hash(b.password, 12) } });
+    await audit(req.user!, "user.create", { id: u.id, email: u.email, role: u.role, mfaRequired: u.mfaRequired });
     res.status(201).json(publicUser(u));
   } catch (e) {
     next(e);
@@ -68,9 +73,26 @@ adminRouter.put("/users/:id", DH, async (req, res, next) => {
     const old = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!old) throw new HttpError(404, "User not found");
     if (old.id === req.user!.id && (b.role !== "Department Head" || !b.active)) throw new HttpError(400, "You cannot remove your own Department Head access");
-    const u = await prisma.user.update({ where: { id: old.id }, data: { email: b.email, name: b.name, role: b.role, section: b.section ?? null, properties: b.properties, canApprove: b.canApprove, active: b.active, tabs: b.tabs ?? defaultTabs(b.role as Role), ...(b.password ? { passwordHash: await bcrypt.hash(b.password, 12), failedLogins: 0, lockedUntil: null } : {}) } });
-    if (!u.active || b.password) await prisma.$executeRawUnsafe(`DELETE FROM "session" WHERE sess->>'userId' = $1`, u.id).catch(() => undefined);
-    await audit(req.user!, "user.update", { id: u.id, changes: { role: [old.role, u.role], active: [old.active, u.active], passwordReset: !!b.password } });
+    const u = await prisma.user.update({ where: { id: old.id }, data: { email: b.email, name: b.name, role: b.role, section: b.section ?? null, properties: b.properties, canApprove: b.canApprove, active: b.active, tabs: b.tabs ?? defaultTabs(b.role as Role), ...(b.password ? { passwordHash: await bcrypt.hash(b.password, 12), failedLogins: 0, lockedUntil: null } : {}),
+      ...(b.mfaRequired === undefined || b.mfaRequired === old.mfaRequired ? {} : b.mfaRequired ? { mfaRequired: true } : { mfaRequired: false, ...MFA_OFF }) } });
+    const mfaNowRequired = u.mfaRequired && !old.mfaRequired;
+    // A newly required user signs in again and sets up the authenticator before going on.
+    if (!u.active || b.password || (mfaNowRequired && u.id !== req.user!.id)) await endSessions(u.id);
+    await audit(req.user!, "user.update", { id: u.id, changes: { role: [old.role, u.role], active: [old.active, u.active], passwordReset: !!b.password, mfaRequired: [old.mfaRequired, u.mfaRequired] } });
+    res.json(publicUser(u));
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** For a lost or replaced phone: removes the authenticator. If two-step sign-in is required, the user sets it up again at next sign-in. */
+adminRouter.post("/users/:id/reset-mfa", DH, async (req, res, next) => {
+  try {
+    const old = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!old || old.email.endsWith(DELETED_DOMAIN)) throw new HttpError(404, "User not found");
+    const u = await prisma.user.update({ where: { id: old.id }, data: MFA_OFF });
+    await endSessions(u.id);
+    await audit(req.user!, "user.mfa-reset", { id: u.id, email: u.email });
     res.json(publicUser(u));
   } catch (e) {
     next(e);
@@ -101,7 +123,7 @@ adminRouter.delete("/users/:id", DH, async (req, res, next) => {
         where: { id: old.id },
         data: {
           name: `${old.name} (deleted)`, email: `deleted+${old.id}${DELETED_DOMAIN}`, active: false, canApprove: false, properties: [], section: null, tabs: {},
-          passwordHash: await bcrypt.hash(randomBytes(32).toString("hex"), 4), failedLogins: 0, lockedUntil: null,
+          passwordHash: await bcrypt.hash(randomBytes(32).toString("hex"), 4), failedLogins: 0, lockedUntil: null, ...MFA_OFF, mfaRequired: false,
         },
       });
       return open.length;

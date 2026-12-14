@@ -72,6 +72,16 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  /// Two-step sign-in. The Department Head turns mfaRequired on per user; the user sets up an authenticator at next sign-in.
+  mfaRequired   Boolean  @default(false)
+  mfaEnabled    Boolean  @default(false)
+  /// TOTP secret, encrypted (AES-256-GCM). Set during set-up, before mfaEnabled.
+  mfaSecret     String?
+  /// Last accepted 30-second step, so a code cannot be used twice.
+  mfaLastStep   Int?
+  /// SHA-256 hashes of unused one-time recovery codes.
+  recoveryCodes String[] @default([])
+
   concerns Concern[]       @relation("ConcernCreator")
   updates  ConcernUpdate[]
 

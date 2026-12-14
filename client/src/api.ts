@@ -41,7 +41,7 @@ export interface Meta {
   tabs: [string, string][];
 }
 
-export type AdminUser = SessionUser & { active: boolean; lastLoginAt: string | null };
+export type AdminUser = SessionUser & { active: boolean; lastLoginAt: string | null; mfaRequired: boolean; mfaEnabled: boolean };
 
 export interface DataRow {
   id: string;
