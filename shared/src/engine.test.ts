@@ -72,7 +72,7 @@ test("an expired permit outranks a mild Red KPI", () => {
   assert.equal(reds[0].key, "m7");
 });
 
-test("concern slips received this month show month-to-date figures before they reach the KPIs", () => {
+test("concern KPIs score the current month to date, with last month alongside", () => {
   const cs = [
     { control_no: "1", property: "X", date_received: "2026-12-01 15:00", date_responded: "2026-12-01 15:01", resolution_date: "2026-12-01 15:38", date_closed: "2026-12-01 15:38" },
     { control_no: "2", property: "X", date_received: "2026-12-02 09:03", date_responded: "2026-12-02 09:04", resolution_date: "2026-12-02 09:30", date_closed: "2026-12-02 09:30" },
@@ -86,5 +86,7 @@ test("concern slips received this month show month-to-date figures before they r
   assert.equal(p.concerns.monthToDate.received, 2);
   assert.equal(p.concerns.monthToDate.avgResponseMin, 1);
   assert.equal(p.concerns.monthToDate.resolvedPct, 100);
-  assert.equal(p.kpis.find((k) => k.key === "cx")!.value, "10 min");
+  assert.equal(p.kpis.find((k) => k.key === "cx")!.value, "1 min");
+  assert.equal(p.kpis.find((k) => k.key === "cr")!.value, "100%");
+  assert.match(p.kpis.find((k) => k.key === "cx")!.info, /Nov 2026: 10 min/);
 });
