@@ -171,7 +171,23 @@ This pulls `main` from GitHub, installs dependencies, applies database migration
 restarts the service.
 
 **HTTPS.** Put nginx (or another reverse proxy) in front with a certificate, proxy to `localhost:3000`, and set
-`COOKIE_SECURE=1` and `TRUST_PROXY=1` in `.env`.
+`COOKIE_SECURE=1` and `TRUST_PROXY=1` in `.env`. nginx must pass the visitor's address and the site name on, or every
+visitor looks like one person to the sign-in limits (one attacker could then lock everyone out):
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+client_max_body_size 25m;
+```
+
+**Security checklist for the live server.**
+- Disable or delete the demo accounts (`…@example.com`); their password is public. The server log warns while any is active.
+- `SESSION_SECRET` and `PORTAL_SECRET`: different random values (`openssl rand -hex 32`), never committed. `.env` readable only by the app user (`chmod 600 .env`).
+- `COOKIE_SECURE=1`, `TRUST_PROXY=1`, HTTPS only, and the nginx headers above.
+- PostgreSQL listens on localhost only, with its own strong password; the app's database user owns only the `pmd` database.
+- Keep the uploads folder (`UPLOAD_DIR`) outside the web root; the app serves files itself after a permission check.
+- Run `npm audit --omit=dev` after updates and apply fixes.
 
 **Phone app (PWA).** The staff app and My Portal can be installed on phones and open full screen from the home
 screen, like a native app. On a phone (or any small screen) the staff app switches to a phone layout: a top bar with

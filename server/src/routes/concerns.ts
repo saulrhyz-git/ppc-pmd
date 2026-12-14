@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { CONCERN_STATUS, TRADES, type ConcernDTO } from "@pmd/shared";
 import { prisma, audit, scopeOf } from "../db.ts";
 import { HttpError, requireAuth } from "../auth.ts";
+import { sniffFile } from "../portal/security.ts";
 
 export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || "uploads");
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -58,9 +59,39 @@ async function loadFor(req: Request, id: string) {
   return c;
 }
 
-async function saveFiles(req: Request, ownerType: string, ownerId: string, property: string) {
+/** Plain text: no NUL bytes in the first 8 KB. */
+function looksLikeText(file: string) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const b = Buffer.alloc(8192);
+    const n = fs.readSync(fd, b, 0, b.length, 0);
+    return !b.subarray(0, n).includes(0);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Removes the files multer saved for this request (on any failure). */
+export function dropFiles(req: Request) {
+  for (const f of (req.files as Express.Multer.File[] | undefined) ?? []) fs.rm(f.path, { force: true }, () => undefined);
+}
+
+/**
+ * Checks every uploaded file by its content, not its name or the browser's label: photos and PDFs by their
+ * first bytes, text files by having no binary data. Any bad file refuses the whole request.
+ */
+function checkedFiles(req: Request) {
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-  for (const f of files) await prisma.attachment.create({ data: { ownerType, ownerId, filename: f.originalname.slice(0, 200), mime: f.mimetype, size: f.size, storedName: f.filename, property, createdById: req.user!.id } });
+  const types = files.map((f) => sniffFile(f.path) ?? (/^text\/(plain|csv)$/.test(f.mimetype) && looksLikeText(f.path) ? "text/plain" : null));
+  if (types.some((t) => !t)) throw new HttpError(400, "Only photos (JPEG, PNG, GIF, WebP, HEIC), PDF and plain text files can be attached");
+  return files.map((f, i) => ({ f, mime: types[i]! }));
+}
+
+async function saveFiles(req: Request, files: ReturnType<typeof checkedFiles>, ownerType: string, ownerId: string, property: string) {
+  for (const { f, mime } of files) {
+    const name = f.originalname.replace(/[^\w .()-]/g, "_").slice(0, 200) || "file";
+    await prisma.attachment.create({ data: { ownerType, ownerId, filename: name, mime, size: f.size, storedName: f.filename, property, createdById: req.user!.id } });
+  }
 }
 
 export async function nextControlNo() {
@@ -94,11 +125,13 @@ concernsRouter.post("/", upload.array("files", 5), async (req, res, next) => {
     const u = req.user!;
     const b = z.object({ property: z.string().min(1), trade: z.enum(TRADES), location: z.string().max(200).default(""), concern: z.string().trim().min(3).max(4000), tenantName: z.string().max(200).optional() }).parse(req.body);
     if (!(await scopeOf(u)).includes(b.property)) throw new HttpError(403, "Not your building");
+    const files = checkedFiles(req);
     const c = await prisma.concern.create({ data: { controlNo: await nextControlNo(), property: b.property, trade: b.trade, location: b.location, concern: b.concern, tenantName: u.role === "Tenant" ? u.name : b.tenantName || u.name, createdById: u.id } });
-    await saveFiles(req, "concern", c.id, c.property);
+    await saveFiles(req, files, "concern", c.id, c.property);
     await audit(u, "concern.create", { id: c.id, controlNo: c.controlNo });
     res.status(201).json(await dto(await loadFor(req, c.id), u.role === "Tenant"));
   } catch (e) {
+    dropFiles(req);
     next(e);
   }
 });
@@ -133,8 +166,9 @@ concernsRouter.post("/:id/updates", upload.array("files", 5), async (req, res, n
     const c = await loadFor(req, req.params.id);
     const b = z.object({ message: z.string().trim().min(1).max(4000), status: z.enum(CONCERN_STATUS).optional() }).parse(req.body);
     const isTenant = u.role === "Tenant";
+    const files = checkedFiles(req);
     const upd = await prisma.concernUpdate.create({ data: { concernId: c.id, kind: isTenant ? "followup" : "response", message: b.message, authorId: u.id, seenAt: isTenant ? null : new Date() } });
-    await saveFiles(req, "update", upd.id, c.property);
+    await saveFiles(req, files, "update", upd.id, c.property);
     if (!isTenant && b.status && b.status !== c.status) {
       await prisma.concern.update({ where: { id: c.id }, data: { status: b.status } });
       await prisma.concernUpdate.create({ data: { concernId: c.id, kind: "status", message: `Status changed to ${b.status}`, authorId: u.id, seenAt: new Date() } });
@@ -155,6 +189,7 @@ concernsRouter.post("/:id/updates", upload.array("files", 5), async (req, res, n
     await audit(u, isTenant ? "concern.followup" : "concern.respond", { id: c.id });
     res.status(201).json(await dto(await loadFor(req, c.id), isTenant));
   } catch (e) {
+    dropFiles(req);
     next(e);
   }
 });
@@ -166,9 +201,14 @@ concernsRouter.get("/attachments/:id", async (req, res, next) => {
     const concernId = a.ownerType === "concern" ? a.ownerId : a.ownerType === "update" ? (await prisma.concernUpdate.findUnique({ where: { id: a.ownerId } }))?.concernId : null;
     if (!concernId) throw new HttpError(404, "File not found");
     await loadFor(req, concernId); // permission check
-    res.setHeader("Content-Type", a.mime);
-    res.setHeader("Content-Disposition", `inline; filename="${a.filename.replace(/["\\\r\n]/g, "_")}"`);
+    // Older files were stored with the browser's label, so only well-known photo types open in the page;
+    // everything else downloads, and nothing served here can run scripts.
+    const inline = /^image\/(png|jpeg|gif|webp)$/.test(a.mime);
+    res.setHeader("Content-Type", /^(image\/(png|jpeg|gif|webp|heic)|application\/pdf)$/.test(a.mime) ? a.mime : "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${a.filename.replace(/[^\w .()-]/g, "_")}"`);
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'");
+    res.setHeader("Cache-Control", "private, max-age=86400");
     res.sendFile(path.join(UPLOAD_DIR, path.basename(a.storedName)));
   } catch (e) {
     next(e);

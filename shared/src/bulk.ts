@@ -4,7 +4,7 @@
 // records) before anything is written. Rows are matched to existing records by their key, so the
 // same sheet can be uploaded again after changes: matching records are updated, others are added.
 import { ASSET_CATEGORIES, ASSET_STATUSES, BUILDING_KINDS, METER_CLASSES, METER_UTILITIES, UNIT_KINDS, UNIT_OCCUPANCY, UNIT_STATUSES } from "./assets.ts";
-import { TRADES } from "./datasets.ts";
+import { TRADES, csvSafe, csvUnsafe } from "./datasets.ts";
 
 export const BULK_ENTITIES = ["buildings", "units", "equipment", "meters"] as const;
 export type BulkEntity = (typeof BULK_ENTITIES)[number];
@@ -286,7 +286,7 @@ export const BULK_MAX_ROWS = 5000;
 
 // ---------- writing a sheet ----------
 export function toCsvTable(table: (string | number)[][]): string {
-  const esc = (v: string | number) => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const esc = (v: string | number) => { const s = typeof v === "number" ? String(v) : csvSafe(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   return table.map((r) => r.map(esc).join(",")).join("\r\n") + "\r\n";
 }
 
@@ -307,5 +307,5 @@ export function splitDelimited(text: string): string[][] {
     else c += h;
   }
   if (c !== "" || w.length) { w.push(c); rows.push(w); }
-  return rows;
+  return rows.map((r) => r.map(csvUnsafe));
 }

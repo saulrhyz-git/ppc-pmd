@@ -22,7 +22,7 @@ adminRouter.get("/meta", async (req, res, next) => {
 const DH = requireRole("Department Head");
 
 // ---------- users ----------
-const tabsSchema = z.record(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional();
+const tabsSchema = z.record(z.string(), z.union([z.literal(0), z.literal(1), z.literal(2)])).optional();
 const userBody = z.object({
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().min(1).max(200),

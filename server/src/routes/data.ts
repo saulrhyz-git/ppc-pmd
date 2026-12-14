@@ -60,7 +60,7 @@ dataRouter.get("/datasets/:key/rows", requireTab("data", 1), async (req, res, ne
   }
 });
 
-const rowBody = z.object({ data: z.record(z.unknown()) });
+const rowBody = z.object({ data: z.record(z.string(), z.unknown()) });
 
 async function checkRow(req: Express.Request, key: DatasetKey, raw: Record<string, unknown>) {
   const data = cleanRow(key, raw);

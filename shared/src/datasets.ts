@@ -199,6 +199,14 @@ export function cleanRow(key: DatasetKey, r: Record<string, unknown>): Row {
 }
 
 // ---------- CSV ----------
+/**
+ * Spreadsheet apps run a cell that starts with = + - or @ as a formula, which a booby-trapped value could use
+ * to run commands or leak data when someone opens an export. Such text is written with a leading ' so it
+ * opens as plain text (numbers like -5 are left alone), and the ' is taken off again on import.
+ */
+export const csvSafe = (v: string) => (/^[=+\-@\t\r]/.test(v) && !/^[+-]?\d+(\.\d+)?$/.test(v) ? "'" + v : v);
+export const csvUnsafe = (v: string) => (/^'[=+\-@\t\r]/.test(v) ? v.slice(1) : v);
+
 export function parseCsv(text: string): Row[] {
   const rows: string[][] = [];
   let w: string[] = [], c = "", q = false;
@@ -213,11 +221,11 @@ export function parseCsv(text: string): Row[] {
   }
   w.push(c); rows.push(w);
   const head = (rows.shift() || []).map((x) => x.trim().toLowerCase());
-  return rows.filter((x) => x.some((y) => y.trim())).map((x) => Object.fromEntries(head.map((k, i) => [k, (x[i] ?? "").trim()])));
+  return rows.filter((x) => x.some((y) => y.trim())).map((x) => Object.fromEntries(head.map((k, i) => [k, csvUnsafe((x[i] ?? "").trim())])));
 }
 
 export function toCsv(key: DatasetKey, rows: Row[]): string {
   const cols = DATASET_BY_KEY[key].columns.map((c) => c.key);
-  const esc = (v: string) => (/[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+  const esc = (raw: string) => { const v = csvSafe(String(raw)); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   return [cols.join(","), ...rows.map((r) => cols.map((k) => esc(r[k] ?? "")).join(","))].join("\n") + "\n";
 }

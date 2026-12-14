@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: pmd
       POSTGRES_DB: pmd
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432" # only this computer can reach the dev database
     volumes:
       - pmd-db:/var/lib/postgresql/data
 volumes:

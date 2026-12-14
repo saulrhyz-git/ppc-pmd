@@ -125,8 +125,8 @@ async function planBuildings(req: Request, rows: RowIn[]): Promise<Planned[]> {
       const data = { name: label, kind: (v.kind as string) ?? "Commercial", code: (v.code as string) ?? "", address: (v.address as string) ?? "", floors: (v.floors as number) ?? null, notes: (v.notes as string) ?? "", sectionId: sectionId ?? null };
       return { result: { line, label, action: "create", messages: [] }, write: async (tx) => { await tx.property.create({ data }); } };
     }
-    if (have.archivedAt) return fail([`"${have.name}" is archived. Restore it on the Buildings list before updating it`]);
     if (!inScope.has(have.id)) return fail(["Not one of your buildings"]);
+    if (have.archivedAt) return fail([`"${have.name}" is archived. Restore it on the Buildings list before updating it`]);
     const { data, changed } = changes("buildings", have as unknown as Record<string, unknown>, fields);
     if (sectionId !== undefined && sectionId !== have.sectionId) {
       if (!isDH) return fail(["Only the Department Head can change a building's section"]);
@@ -366,7 +366,7 @@ const PLANNERS: Record<BulkEntity, (req: Request, rows: RowIn[]) => Promise<Plan
 };
 
 const body = z.object({
-  rows: z.array(z.object({ line: z.number().int().min(1), values: z.record(z.string().max(5000)) })).min(1, "The sheet has no rows").max(BULK_MAX_ROWS, `Upload at most ${BULK_MAX_ROWS} rows at a time`),
+  rows: z.array(z.object({ line: z.number().int().min(1), values: z.record(z.string(), z.string().max(5000)) })).min(1, "The sheet has no rows").max(BULK_MAX_ROWS, `Upload at most ${BULK_MAX_ROWS} rows at a time`),
   commit: z.boolean().default(false),
 });
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BULK_DEFS, excelSerialToIso, parseCell, parseDateCell, parseRow, readTable, splitDelimited } from "./bulk.ts";
+import { BULK_DEFS, excelSerialToIso, parseCell, parseDateCell, parseRow, readTable, splitDelimited, toCsvTable } from "./bulk.ts";
 
 const col = (entity: keyof typeof BULK_DEFS, key: string) => BULK_DEFS[entity].columns.find((c) => c.key === key)!;
 
@@ -68,4 +68,10 @@ test("CSV, semicolon and pasted tab-separated text", () => {
   assert.deepEqual(splitDelimited('﻿a,b\r\n"x, y","say ""hi"""\r\n'), [["a", "b"], ["x, y", 'say "hi"']]);
   assert.deepEqual(splitDelimited("a\tb\n1\t2"), [["a", "b"], ["1", "2"]]);
   assert.deepEqual(splitDelimited("a;b\n1;2\n"), [["a", "b"], ["1", "2"]]);
+});
+
+test("CSV cells that look like formulas are written as text and read back unchanged", () => {
+  const csv = toCsvTable([["Name", "Notes"], ["=HYPERLINK(\"http://x\")", "-5"], ["@SUM(A1)", "+1 call"]]);
+  assert.ok(csv.includes("'=HYPERLINK") && csv.includes("'@SUM") && csv.includes("'+1 call") && csv.includes(",-5"));
+  assert.deepEqual(splitDelimited(csv), [["Name", "Notes"], ['=HYPERLINK("http://x")', "-5"], ["@SUM(A1)", "+1 call"]]);
 });

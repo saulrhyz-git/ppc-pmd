@@ -16,6 +16,7 @@ import { assetsRouter } from "./routes/assets.ts";
 import { metersRouter } from "./routes/meters.ts";
 import { bulkRouter } from "./routes/bulk.ts";
 import { requireAuth } from "./auth.ts";
+import { prisma } from "./db.ts";
 import { PORTAL_PATH } from "@pmd/shared";
 import { portalRouter } from "./portal/routes.ts";
 import { portalAdminRouter } from "./portal/admin.ts";
@@ -34,7 +35,6 @@ app.use(helmet({ contentSecurityPolicy: { directives: { "img-src": ["'self'", "d
 // The public owner / tenant portal has its own sign-in, cookie, body limits and rate limits, and is mounted
 // before the staff session so staff cookies and staff routes are never involved in portal requests.
 app.use("/api/portal", portalRouter);
-app.use(express.json({ limit: "12mb" }));
 
 const PgStore = connectPg(session);
 app.use(
@@ -49,6 +49,9 @@ app.use(
   }),
 );
 app.use(loadUser);
+// Large bodies (CSV imports, bulk uploads) only for signed-in staff; anyone else gets a small limit.
+const jsonSmall = express.json({ limit: "100kb" }), jsonLarge = express.json({ limit: "12mb" });
+app.use((req, res, next) => (req.user ? jsonLarge : jsonSmall)(req, res, next));
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRouter);
@@ -91,8 +94,21 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
   if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return res.status(409).json({ error: "That name is already in use" });
   if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "LIMIT_FILE_SIZE") return res.status(400).json({ error: "Files can be at most 20 MB" });
+  if (err instanceof Error && err.name === "MulterError") return res.status(400).json({ error: "Attach at most 5 files, each a photo, PDF or text file" });
+  // Malformed or oversized request bodies: say so without echoing the parser's details.
+  const status = err && typeof err === "object" && "status" in err ? Number((err as { status: unknown }).status) : 0;
+  if (status >= 400 && status < 500) return res.status(status).json({ error: status === 413 ? "That upload is too large" : "The request could not be read" });
   console.error(err);
   res.status(500).json({ error: "Something went wrong" });
 });
 
 app.listen(PORT, () => console.log(`PMD server listening on http://localhost:${PORT}`));
+
+// The seeded demo accounts (…@example.com) share one well-known password. Warn loudly if any can still sign in on a live server.
+if (isProd) {
+  prisma.user
+    .count({ where: { active: true, email: { endsWith: "@example.com" } } })
+    .then((n) => n && console.warn(`SECURITY WARNING: ${n} demo account(s) ending in @example.com are still active. Disable or delete them in Settings > Users.`))
+    .catch(() => undefined);
+  if (process.env.COOKIE_SECURE !== "1") console.warn("SECURITY WARNING: COOKIE_SECURE is not 1. Serve the app over HTTPS and set COOKIE_SECURE=1.");
+}

@@ -11,6 +11,10 @@ import { seedPortal } from "./seed-portal.ts";
 const prisma = new PrismaClient();
 
 async function main() {
+  // The demo password is public (it is in the README), so a live server must choose its own.
+  if (process.env.NODE_ENV === "production" && (process.env.SEED_PASSWORD ?? "").length < 12) {
+    throw new Error("On a production server set SEED_PASSWORD (12+ characters) before seeding, so the demo accounts do not get the public demo password.");
+  }
   const password = process.env.SEED_PASSWORD || "ChangeMe123!";
   const hash = await bcrypt.hash(password, 12);
   const sections = ["Commercial", "Industrial", "Residential"];

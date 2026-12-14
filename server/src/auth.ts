@@ -68,6 +68,9 @@ export const staffOnly = (req: Request, _res: Response, next: NextFunction) => {
 };
 
 const MAX_FAILS = 5, LOCK_MIN = 15;
+/** Compared against when the email is unknown, so a wrong email takes as long as a wrong password. */
+const DUMMY_HASH = bcrypt.hashSync("not-a-real-password-" + Math.random(), 12);
+const BAD_LOGIN = "Wrong email or password. After 5 wrong tries the account is locked for 15 minutes.";
 
 export const authRouter = Router();
 
@@ -77,14 +80,18 @@ authRouter.post("/login", loginLimiter, async (req, res, next) => {
   try {
     const { email, password } = z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(1) }).parse(req.body);
     const u = await prisma.user.findUnique({ where: { email } });
-    if (!u || !u.active) throw new HttpError(401, "Wrong email or password");
-    if (u.lockedUntil && u.lockedUntil > new Date()) throw new HttpError(423, `Too many failed attempts. Try again after ${u.lockedUntil.toLocaleTimeString()}.`);
-    const ok = await bcrypt.compare(password, u.passwordHash);
+    // Same answer and same time for an unknown, disabled or locked account, so sign-in never reveals which emails exist.
+    const usable = !!u && u.active && !(u.lockedUntil && u.lockedUntil > new Date());
+    const ok = await bcrypt.compare(password, usable ? u!.passwordHash : DUMMY_HASH);
+    if (!u || !usable) {
+      await audit(null, "login.failed", { email, reason: u ? (u.active ? "locked" : "disabled") : "unknown" });
+      throw new HttpError(401, BAD_LOGIN);
+    }
     if (!ok) {
       const fails = u.failedLogins + 1;
       await prisma.user.update({ where: { id: u.id }, data: { failedLogins: fails >= MAX_FAILS ? 0 : fails, lockedUntil: fails >= MAX_FAILS ? new Date(Date.now() + LOCK_MIN * 60e3) : null } });
-      await audit(null, "login.failed", { email });
-      throw new HttpError(401, "Wrong email or password");
+      await audit(null, "login.failed", { email, ...(fails >= MAX_FAILS ? { locked: true } : {}) });
+      throw new HttpError(401, BAD_LOGIN);
     }
     await prisma.user.update({ where: { id: u.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
     req.session.regenerate((err) => {
@@ -119,6 +126,8 @@ authRouter.post("/password", requireAuth, async (req, res, next) => {
     const u = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
     if (!(await bcrypt.compare(current, u.passwordHash))) throw new HttpError(400, "Current password is wrong");
     await prisma.user.update({ where: { id: u.id }, data: { passwordHash: await bcrypt.hash(nw, 12) } });
+    // Sign out every other browser that was signed in as this user; this one stays signed in.
+    await prisma.$executeRaw`DELETE FROM "session" WHERE sess->>'userId' = ${u.id} AND sid <> ${req.sessionID}`.catch(() => undefined);
     await audit(req.user!, "password.change");
     res.json({ ok: true });
   } catch (e) {

@@ -14,6 +14,17 @@ Environment=NODE_ENV=production
 ExecStart=/usr/bin/npm start
 Restart=on-failure
 RestartSec=5
+# Hardening: the app cannot gain privileges, sees a private /tmp, cannot change system files,
+# and files it creates (uploads) are not readable by other users on the server.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target
