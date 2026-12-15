@@ -8,17 +8,45 @@ export class ApiError extends Error {
   }
 }
 
+/** Methods some proxies and firewalls in front of the app refuse. They travel as POST and the server restores them. */
+const TUNNELED = new Set(["PUT", "PATCH", "DELETE"]);
+
+/** A readable message for a reply that is not the API's JSON, e.g. an error page from nginx in front of the app. */
+export function proxyErrorMessage(status: number, text: string) {
+  const title = /<title>([^<]{1,120})<\/title>/i.exec(text)?.[1]?.trim();
+  const what = title || (status ? `HTTP ${status}` : "an unreadable reply");
+  const hint =
+    status === 502 || status === 503 || status === 504 ? "The app server may be restarting or stopped. Try again in a minute."
+    : status === 413 ? "The request is larger than the web server allows (nginx client_max_body_size)."
+    : status === 401 || status === 403 || status === 405 ? "The web server in front of the app (e.g. nginx) blocked the request."
+    : "The request did not reach the app normally.";
+  return `The server sent a web page instead of data (${what}). ${hint}`;
+}
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const isForm = body instanceof FormData;
-  const res = await fetch("/api" + url, {
-    method,
-    credentials: "same-origin",
-    headers: body && !isForm ? { "Content-Type": "application/json" } : undefined,
-    body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
-  });
+  const headers: Record<string, string> = {};
+  if (body && !isForm) headers["Content-Type"] = "application/json";
+  if (TUNNELED.has(method)) headers["X-HTTP-Method-Override"] = method;
+  let res: Response;
+  try {
+    res = await fetch("/api" + url, {
+      method: TUNNELED.has(method) ? "POST" : method,
+      credentials: "same-origin",
+      headers,
+      body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "Cannot reach the server. Check the connection and try again.");
+  }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, data?.error || res.statusText);
+  let data: { error?: string } | null = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    throw new ApiError(res.status, proxyErrorMessage(res.status, text));
+  }
+  if (!res.ok) throw new ApiError(res.status, data?.error || res.statusText || `HTTP ${res.status}`);
   return data as T;
 }
 

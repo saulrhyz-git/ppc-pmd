@@ -34,6 +34,16 @@ if (!secret || secret.length < 32) {
 const app = express();
 app.set("trust proxy", process.env.TRUST_PROXY === "1" ? 1 : false);
 app.use(helmet({ contentSecurityPolicy: { directives: { "img-src": ["'self'", "data:", "blob:"] } } }));
+// Some proxies and firewalls in front of the app only let GET and POST through, which broke saving an edited
+// register row (nginx answered the PUT with an HTML error page). The clients therefore send PUT, PATCH and DELETE
+// as POST with this header, and the method is restored here before any router sees the request. Only the header
+// is read (an HTML form cannot set it), and only POST may be turned into these three methods.
+const OVERRIDABLE = new Set(["PUT", "PATCH", "DELETE"]);
+app.use("/api", (req, _res, next) => {
+  const m = String(req.get("x-http-method-override") || "").toUpperCase();
+  if (req.method === "POST" && OVERRIDABLE.has(m)) req.method = m;
+  next();
+});
 // While a restore replaces the database, every API call except the restore's own progress check is turned away.
 app.use("/api", (req, res, next) => {
   if (!isRestoring() || req.path === "/health" || req.path === "/backups/status") return next();
